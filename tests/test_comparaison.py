@@ -87,3 +87,27 @@ def test_placement_a_cote_du_modele(pose):
         if pose == "debout":
             assert Q[:, 1].min() == pytest.approx(bornes[2], abs=0.3), cle   # posé au sol
             assert np.ptp(Q[:, 1]) == pytest.approx(CP.OBJETS[cle].longueur, rel=0.12)
+
+
+@pytest.mark.parametrize("angle", [0.0, 35.0, -60.0])
+def test_placement_parallele_a_la_verge(angle):
+    """Couché : le grand axe de l'objet suit la direction de la règle dorsale (axe principal),
+    l'objet commence au plan pubien et ne touche aucun point du modèle."""
+    from modeleur.rendu import objets
+    a = np.radians(angle)
+    d = np.array([0.0, np.sin(a), np.cos(a)])
+    n = np.array([0.0, np.cos(a), -np.sin(a)])
+    J = np.array([0.0, 1.0, 0.0])
+    rng = np.random.default_rng(0)
+    # nuage « verge » : cylindre de rayon 2 le long de d, sur 14 cm
+    s, t = rng.uniform(0, 14, 4000), rng.uniform(0, 2 * np.pi, 4000)
+    pts = J + np.outer(s, d) + 2 * np.outer(np.cos(t), [1, 0, 0]) + 2 * np.outer(np.sin(t), n) - 2 * n
+    regle = {"origine": J, "direction": d, "normale": n, "longueur": 14.0}
+    for cle in CP.OBJETS:
+        M = objets.placement_le_long(cle, regle, pts)
+        assert np.allclose(M[:3, 2], d)                           # grand axe ∥ verge
+        assert np.isclose(np.linalg.det(M[:3, :3]), 1.0)
+        P = np.vstack([m.points for m, _, _ in objets.maillages(cle)])
+        Q = P @ M[:3, :3].T + M[:3, 3]
+        assert Q[:, 0].min() > pts[:, 0].max(), cle               # à côté, sans chevauchement
+        assert ((Q - J) @ d).min() > -0.6, cle                    # part du plan pubien

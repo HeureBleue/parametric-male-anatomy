@@ -322,6 +322,7 @@ def test_objet_de_comparaison(fenetre):
     """Choisir un objet le pose dans la scène, ajoute les rapports en tête de l'onglet Comparer
     et survit à l'export / import de l'état de la scène."""
     f, app, _ = fenetre
+    attendre(app, f)
     p = f.panneau_rendu
     combo = p.w_aff["objet"]
     assert combo.currentData() == "" and not any(k.startswith("objet") for k in f.scene._extras)
@@ -416,6 +417,7 @@ def test_aucun_texte_sans_traduction(fenetre):
     from modeleur import i18n
     from modeleur.interface.dialogues import DialogueImages, DialogueMaillage
     f, app, d = fenetre
+    attendre(app, f)
     assert i18n.langue() == "en"
     DialogueImages(d, "x", f).deleteLater()
     DialogueMaillage(list(f.modele.pieces), d, "x", f).deleteLater()

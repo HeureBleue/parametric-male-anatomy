@@ -174,3 +174,36 @@ def placement(cle: str, bornes, pose: str) -> np.ndarray:
     else:
         M[:3, 3] = (xmax + 1.5 + o.epaisseur / 2, 0.0, 0.0)
     return M
+
+
+def placement_le_long(cle: str, regle: dict, points: np.ndarray) -> np.ndarray:
+    """Matrice 4×4 qui couche l'objet parallèlement à la verge.
+
+    `regle` = règle dorsale du modèle (geometrie.verge._regle_dorsale) : origine J à la jonction
+    pubis / verge, direction d vers la pointe (l'axe principal tel qu'on le mesure) et normale
+    dorsale n. Le grand axe de l'objet suit d à partir du plan de J ; l'objet est à côté
+    (côté +x), à hauteur du milieu de la verge, sans toucher aucun point du modèle.
+    """
+    o = OBJETS[cle]
+    J = np.asarray(regle["origine"], float)
+    d = np.asarray(regle["direction"], float)
+    n = np.asarray(regle["normale"], float)
+    n = n - (n @ d) * d
+    n /= np.linalg.norm(n)
+    e = np.cross(n, d)                         # repère direct (e, n, d) ; e ≈ +x pour une verge droite
+    if e[0] < 0:                               # objet toujours du côté gauche du sujet (+x)
+        e, n = -e, -n
+    R = np.stack([e, n, d], axis=1)            # colonnes : x, y, z locaux dans le monde
+    Q = np.asarray(points, float) - J
+    s = Q @ d
+    tige = Q[(s > 0.3) & (s < regle["longueur"])]
+    tige = tige if len(tige) else Q
+    hn = tige @ n
+    milieu = 0.5 * (hn.min() + hn.max())
+    # côté : au-delà de tout ce qui est devant le plan pubien (verge et scrotum)
+    devant = Q[s > 0.3]
+    cote = (devant if len(devant) else Q) @ e
+    M = np.eye(4)
+    M[:3, :3] = R
+    M[:3, 3] = J + e * (cote.max() + 1.5 + o.epaisseur / 2) + n * milieu
+    return M

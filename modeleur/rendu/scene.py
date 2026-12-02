@@ -484,7 +484,11 @@ class Scene:
         devant = X[X[:, 2] > 0.3]                    # devant la paroi pubienne : tige et scrotum
         Y = devant if len(devant) else X
         bornes = (Y[:, 0].min(), Y[:, 0].max(), X[:, 1].min(), X[:, 1].max(), X[:, 2].min(), X[:, 2].max())
-        M = OB.placement(cle, bornes, self.affichage.objet_pose)
+        regle = (self.modele.reperes or {}).get("regle_dorsale")
+        if self.affichage.objet_pose != "debout" and regle is not None:
+            M = OB.placement_le_long(cle, regle, X)     # parallèle à l'axe principal de la verge
+        else:
+            M = OB.placement(cle, bornes, self.affichage.objet_pose)
         haut = -np.inf
         for i, (m, couleur, opacite) in enumerate(OB.maillages(cle)):
             m = m.transform(M, inplace=False)
