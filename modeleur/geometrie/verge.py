@@ -521,6 +521,9 @@ def construire_verge(p) -> ResultatVerge:
         "axial": par_sommet(Ar.T),
         "angle": par_sommet(np.broadcast_to(phi[None, :], (nt, nphi))),
         "rayon": par_sommet(Rr.T),
+        # distance (cm, le long de l'axe) avant le pied du sillon balano-préputial de chaque
+        # méridien : > 0 sur la tige, < 0 sur le gland (zones de couleur, rendu/zones.py)
+        "avant_sillon": par_sommet(prof.pied[:, 0][None, :] - Ar.T),
     }
     piece = Piece("verge", pts, np.asarray(quads), np.asarray(tris), attributs=attributs,
                   uv=np.asarray(uv), quads_uv=np.asarray(quv), triangles_uv=np.asarray(tuv),

@@ -51,6 +51,9 @@ no telemetry: everything runs and stays on your computer.
   follow the hovered setting; click a dimension to reach its slider.
 - Undo / redo of everything; ↺ per slider and per section; per-section **padlock** and
   **“set as default for this model”** pin.
+- Skin colour zones (shaft, band below the corona, raphe, glans, corona, frenulum, meatus,
+  scrotum, hollows of the folds…) independent of the model parts, numbered colour slots and a
+  gradient ↔ hard-cut slider for each junction.
 - Favorites gallery with thumbnails; seven presets; random first names for new models.
 - Views toolbar (front, 3/4, profiles, top, bottom, close-ups), reference image (3D plane or
   background), measuring ruler.
@@ -162,6 +165,7 @@ reporting a problem) and `favoris/` (your favorites). None of them is shared or 
 | Views toolbar | View: Front, 3/4, Side, Top, Bottom, and “More ▾”: left three-quarter, left profile, low angle, high angle, rear three-quarter, close-ups of the glans, the underside of the glans (frenulum, V), the meatus and the scrotum. Scrotum button (show / hide, undoable). Ruler button (measuring ruler laid along the top). Anatomy button (internal organs) and Section button (sagittal section). |
 | Central view | Rotate: left click. Pan: Shift + left click, or middle click. Zoom: wheel or right click. The **Rotation X Y Z ⟲** panel in the top-left corner locks rotation axes (world axes): X and Y free (default) = turntable, the horizon stays level and the model never turns upside down; X, Y and Z = free rotation; a single axis = rotation in the perpendicular plane (Z only: the Oxy plane). ⟲ levels the view. The choice is remembered. While rotating, the image rate is capped at 60 per second and ambient occlusion is paused, to spare the graphics card. |
 | Rendering panel | Display (surface, wireframe, edges, colours by region / curvature / normals, section and meridian lines, silhouette, longitudinal axis, reference planes and diagram constructions, grid, 10 cm ruler, dorsal measuring ruler, sagittal section), Material (skin presets, colours, pigmentation variation, vein tint, skin lighting: scattering, velvet sheen, pores and fine lines; Phong or PBR), Lighting (Studio, Front, Grazing, Backlight, VTK kit, ambient occlusion), Reference (image as a 3D plane or as background), Camera (parallel / perspective, field of view), Compare (see below). |
+| Colours tab | Rendering › Colours. The skin is split into zones independent of the model parts (`donnees/zones_couleur.json`): pubis and base, shaft, band below the corona (circumcision scar, remaining mucosa), glans, corona, frenulum, meatus, scrotum, hollows of the scrotal folds, raphe. Zones are painted bottom to top, each over the previous ones. **Colour slots** “Skin colour no. 1…”: 1 to 3 are the Skin, Glans and Scrotum colours of the material; no. 4 (scrotal folds) follows the scrotum colour until one is chosen (↺ returns to it); “Add a slot” creates more. Each zone takes a slot, or “Colour underneath” (it then changes nothing), and has a **sharpness** slider for its junction with what it covers: 0 % long gradient, 100 % hard cut. Hovering a zone highlights it in 3D; “Show the zones” paints each one in a marker colour. Saved with the material (files, favorites). |
 | Size comparison | Rendering › Compare tab, or the **Object ▾** menu of the views toolbar. Places a familiar object next to the model, lying along the penis or standing on the ground: 33 cl soda can, 50 cl water bottle (translucent), A4 sheet graduated every centimetre, bank card, smartphone, ballpoint pen, banana, tennis ball, hen's egg, 1 € coin. The tab lists the model's ratios to everyday references, closest first, for ruler length (adult hand, forearm, hand span, foot, middle finger, thumb, A4 sheet…), girth (wrist, can, tennis ball, thumb), width (palm, can, thumb) and volume (can, bottle, tennis ball, egg): e.g. 0.73 × an adult hand. With an object selected, the ratios to that object come first. Values are rounded adult averages and standard formats: an order of magnitude, not a precise measurement. The object is saved with the scene state. |
 | Measurements panel | First, the ruler length and the bone-pressed length. Then the diagram dimensions measured on the model (h_d, h_v and w in each plane, angles between planes), girths, lengths, volume, areas, recomputed on every change; button to analyse the mesh quality. |
 | Status bar | Number of vertices and faces, build and display times, warnings (possible self-intersection, etc.). |
@@ -379,19 +383,22 @@ modeleur/
   rendu/scene.py         PyVista render engine: actors updated in place, materials,
                          lighting, extras (isolines, silhouette, rulers…), reference image
   rendu/peau.py          procedural skin colours and skin lighting (injected GLSL)
+  rendu/zones.py         skin colour zones: masks, gradients, slots
   rendu/objets.py        meshes and placement of the comparison objects
   donnees.py             access to the data files of donnees/
   comparaison.py         comparison objects and size references, ratios (no Qt / VTK)
   fichiers/              import / export: JSON, OBJ, STL, PNG and maps; favorites
   interface/             PySide6 interface: window, panels generated from the metadata,
                          settings tabs (organisation.py), dimensioned plates (schemas.py),
-                         Favorites and Settings tabs (panneau_reglages.py), theme and text
+                         Colours tab (panneau_couleurs.py), Favorites and Settings tabs
+                         (panneau_reglages.py), theme and text
                          size (apparence.py), dialogs, undo
 tests/                   geometric, performance and interface tests (pytest)
 prereglages/             JSON setting presets
 donnees/                 editable data, kept out of the code:
   prenoms.txt            random first names (one per line)
   materiaux.json         material presets (skin colours, clay, plaster…)
+  zones_couleur.json     skin colour zones and slots (Colours tab)
   comparaison.json       comparison objects and size references
 ```
 
@@ -427,7 +434,9 @@ and robustness tests take it into account automatically. Also add its English la
 text passed to `tr()` without an English translation.
 
 **Adding data (no code).** Lists and presets live in `donnees/`, not in the code: first names
-(`prenoms.txt`), material presets (`materiaux.json`, each entry starting from a `base`), comparison
+(`prenoms.txt`), material presets (`materiaux.json`, each entry starting from a `base`), skin
+colour zones (`zones_couleur.json`: order, default slot and sharpness, parameters; a zone's `type`
+picks one of the calculations of `rendu/zones.py`), comparison
 objects and size references (`comparaison.json`; an object's `forme` picks one of the meshes of
 `rendu/objets.py`). Keys starting with `_` are comments. `tests/test_donnees.py` checks these files
 (known fields, valid colours, existing shapes). New texts show in French until they get a
@@ -673,8 +682,14 @@ down to the bone (BPEL protocol, the most used in studies).
 
 ### Skin rendering
 
-- **Per-vertex colours**: pubis, slightly more pigmented shaft, glans, deeper corona and sulcus,
-  redder meatus, darker hollows of the scrotal wrinkles. Three octaves of 3D noise give
+- **Colour zones** (`rendu/zones.py`): each zone gives every vertex a signed distance d (cm,
+  > 0 inside) to its edge, from the mesh attributes (axial position, distance to the sulcus foot
+  of its meridian, arc from the ventral meridian, glans and scrotum weights, fold depth, regions).
+  Its mask is m = s(½ + d / l), s(t) = 3t² − 2t³, with a gradient width
+  l = l_min + (l_max − l_min)(1 − sharpness)², from 3 cm (0 %) down to 0.2 mm (100 %). Zones are
+  painted bottom to top: c ← (1 − m) c + m · colour of their slot.
+- **Per-vertex colours**: on top of the zones, slightly more pigmented shaft, deeper corona and
+  sulcus, redder meatus. Three octaves of 3D noise give
   pigmentation and redness variation. Veins tint the skin. Zones (corona, sulcus, meatus) are
   softened over neighbouring vertices, without grid steps.
 - **Darkened hollows and folds** (setting of the same name): concave curvature measured on the
@@ -777,7 +792,7 @@ most (0 = no V).
 ## Tests, performance and stability
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests            # 240 tests, about 16 min
+.venv\Scripts\python.exe -m pytest tests            # 249 tests, about 16 min
 .venv\Scripts\python.exe -m pytest tests\test_performance.py -s   # timing table
 ```
 

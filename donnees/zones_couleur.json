@@ -1,0 +1,28 @@
+{
+  "_aide": [
+      "Zones de couleur de la peau (onglet Rendu › Couleurs), indépendantes des parties du modèle.",
+      "« emplacements » : couleurs de peau numérotées. Les trois premiers sont les couleurs Peau, Gland et Scrotum du matériau (champ) ; les suivants sont propres au modèle, et « derive » donne leur couleur tant qu'on ne l'a pas choisie (couleur d'un autre emplacement × facteur RVB).",
+      "« zones » : peintes de bas en haut, chacune par-dessus les précédentes. « type » choisit le calcul (geometrie dans rendu/zones.py) ; « emplacement » (0 : couleur de ce qu'elle recouvre, la zone ne change rien tant qu'on ne lui en donne pas d'autre) et « nettete » (0 : long dégradé, 1 : coupure franche) sont les valeurs par défaut ; « dans » limite une zone à l'intérieur d'une autre ; « force » nomme un champ du matériau qui dose la zone ; « repere » est sa couleur dans l'affichage des zones.",
+      "Distances en cm."
+  ],
+  "degrade_max": 3.0,
+  "degrade_min": 0.02,
+  "emplacements": [
+    {"nom": "Peau", "champ": "peau"},
+    {"nom": "Gland", "champ": "gland"},
+    {"nom": "Scrotum", "champ": "scrotum"},
+    {"nom": "Plis du scrotum", "derive": {"de": 3, "facteur": [0.872, 0.84, 0.84]}}
+  ],
+  "zones": [
+    {"id": "pubis", "nom": "Pubis et socle", "type": "partout", "emplacement": 1, "nettete": 1.0, "repere": "#8d99ae"},
+    {"id": "tige", "nom": "Tige", "type": "axial_min", "debut": 0.4, "emplacement": 1, "nettete": 0.27, "repere": "#e9c46a"},
+    {"id": "bande", "nom": "Bande sous la couronne (cicatrice, reste de muqueuse)", "type": "bande_sillon", "largeur": 0.8, "emplacement": 0, "nettete": 0.75, "repere": "#f4a261"},
+    {"id": "gland", "nom": "Gland", "type": "attribut", "attribut": "poids_gland", "echelle": 1.0, "force": "teinte_gland", "emplacement": 2, "nettete": 0.45, "repere": "#e76f51"},
+    {"id": "couronne", "nom": "Couronne", "type": "regions", "regions": ["COURONNE"], "force": "teinte_gland", "emplacement": 2, "nettete": 0.7, "repere": "#d62828"},
+    {"id": "frein", "nom": "Frein", "type": "frein", "largeur": 0.6, "longueur": 1.2, "force": "teinte_gland", "emplacement": 0, "nettete": 0.7, "repere": "#9d4edd"},
+    {"id": "meat", "nom": "Méat", "type": "regions", "regions": ["MEAT"], "force": "teinte_gland", "emplacement": 2, "nettete": 0.7, "repere": "#ff006e"},
+    {"id": "scrotum", "nom": "Scrotum", "type": "scrotum", "echelle": 2.6, "emplacement": 3, "nettete": 0.07, "repere": "#457b9d"},
+    {"id": "plis", "nom": "Creux des plis du scrotum", "type": "attribut", "attribut": "pli", "echelle": 1.0, "dans": "scrotum", "emplacement": 4, "nettete": 0.43, "repere": "#1d3557"},
+    {"id": "raphe", "nom": "Raphé", "type": "raphe", "largeur": 0.25, "emplacement": 0, "nettete": 0.85, "repere": "#2a9d8f"}
+  ]
+}

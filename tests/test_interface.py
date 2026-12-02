@@ -503,3 +503,45 @@ def test_aucun_texte_sans_traduction(fenetre):
     f.dock_mesures.show()
     f._maj_mesures()
     assert not i18n.MANQUANTS, sorted(i18n.MANQUANTS)
+
+
+def test_onglet_couleurs(fenetre):
+    """Onglet Couleurs : emplacements ajoutés / retirés, zone réassignée, netteté, affichage des
+    zones et survol ; le tout enregistré avec l'état de la scène."""
+    from PySide6.QtCore import QEvent
+    from modeleur.rendu import zones as Z
+    f, app, _ = fenetre
+    attendre(app, f)
+    pr = f.panneau_rendu
+    pc = pr.panneau_couleurs
+    s = f.scene
+    pr.setCurrentWidget(pc)
+    nb = Z.nombre_emplacements(s.materiau)
+    pc.ajouter_emplacement()
+    assert Z.nombre_emplacements(s.materiau) == nb + 1 and nb + 1 in pc.w_emp
+    pc.w_emp[nb + 1].definir("#302020")
+    pc.w_emp[nb + 1].couleurChangee.emit("#302020")
+    combo, nette = pc.w_zone["bande"]
+    combo.setCurrentIndex(nb + 1)
+    nette.definir(90)
+    nette.valeurChangee.emit(90.0)
+    assert s.materiau.zones["bande"] == nb + 1 and s.materiau.nettete["bande"] == pytest.approx(0.9)
+    assert Z.couleur_emplacement(s.materiau, nb + 1) == "#302020"
+    # affichage des zones et survol
+    pc.case_zones.setChecked(True)
+    assert s.zones_visibles
+    QApplication.sendEvent(pc.w_zone["gland"][0], QEvent(QEvent.Enter))
+    assert s.zone_survolee == "gland"
+    QApplication.sendEvent(pc.w_zone["gland"][0], QEvent(QEvent.Leave))
+    assert s.zone_survolee is None
+    pr.setCurrentIndex(0)                         # autre onglet : retour aux vraies couleurs
+    assert not s.zones_visibles and not pc.case_zones.isChecked()
+    # enregistré avec la scène
+    etat = s.exporter_etat()
+    s.importer_etat(etat)
+    assert s.materiau.zones["bande"] == nb + 1 and s.materiau.emplacements_sup[-1] == "#302020"
+    pr.synchroniser()
+    assert pc.w_zone["bande"][0].currentIndex() == nb + 1
+    # retirer l'emplacement : la zone reprend la couleur du dessous
+    pc.retirer_emplacement(nb + 1)
+    assert Z.nombre_emplacements(s.materiau) == nb and Z.emplacement_de(s.materiau, "bande") == 0

@@ -576,4 +576,33 @@ TEXTES = {
         "Shift + drag: pan; wheel: zoom.",
     "Rotation autour de {axe} permise (cliquer pour la bloquer)": "Rotation around {axe} allowed (click to lock it)",
     "Rotation autour de {axe} bloquée (cliquer pour la permettre)": "Rotation around {axe} locked (click to allow it)",
+    # onglet Couleurs (zones de la peau)
+    "La peau est partagée en zones, indépendantes des parties du modèle. Chaque zone prend la "
+    "couleur d'un emplacement ; la netteté règle la jonction avec ce qu'elle recouvre "
+    "(0 % : long dégradé, 100 % : coupure franche). Survoler une zone la surligne en 3D.":
+        "The skin is split into zones, independent of the parts of the model. Each zone takes the "
+        "colour of a slot; sharpness sets the junction with what it covers "
+        "(0 %: long gradient, 100 %: hard cut). Hovering a zone highlights it in 3D.",
+    "Afficher les zones (couleurs repères)": "Show the zones (marker colours)",
+    "Emplacements de couleur": "Colour slots",
+    "Zones de la peau": "Skin zones",
+    "Couleur de peau n°{k}": "Skin colour no. {k}",
+    "Couleur du dessous": "Colour underneath",
+    "« Couleur du dessous » : la zone garde la couleur de ce qu'elle recouvre":
+        "“Colour underneath”: the zone keeps the colour of what it covers",
+    "Couleur dérivée automatiquement ; cliquer pour en choisir une":
+        "Colour derived automatically; click to choose one",
+    "Revenir à la couleur dérivée": "Back to the derived colour",
+    "Retirer cet emplacement (ses zones reprennent la couleur du dessous)":
+        "Remove this slot (its zones go back to the colour underneath)",
+    "Ajouter un emplacement": "Add a slot",
+    "Netteté de la jonction : 0 % long dégradé, 100 % coupure franche":
+        "Junction sharpness: 0 % long gradient, 100 % hard cut",
+    "Pubis et socle": "Pubis and base",
+    "Bande sous la couronne (cicatrice, reste de muqueuse)": "Band below the corona (scar, remaining mucosa)",
+    "Raphé": "Raphe",
+    "Couronne": "Corona",
+    "Frein": "Frenulum",
+    "Plis du scrotum": "Scrotal folds",
+    "Creux des plis du scrotum": "Hollows of the scrotal folds",
 }

@@ -54,6 +54,9 @@ aucune télémétrie : tout s'exécute et reste sur votre ordinateur.
   suivent le réglage survolé ; un clic sur une cote mène à son curseur.
 - Annuler / rétablir pour tout ; ↺ par curseur et par section ; **cadenas** et épingle
   **« défaut pour ce modèle »** par section.
+- Zones de couleur de la peau (tige, bande sous la couronne, raphé, gland, couronne, frein, méat,
+  scrotum, creux des plis…) indépendantes des parties du modèle, emplacements de couleur numérotés
+  et un curseur dégradé ↔ coupure franche pour chaque jonction.
 - Galerie de favoris avec vignettes ; sept préréglages ; prénom tiré au hasard pour un nouveau
   modèle.
 - Barre des vues (face, 3/4, profils, dessus, dessous, gros plans), image de référence (plan 3D ou
@@ -171,6 +174,7 @@ envoyé nulle part.
 | Barre des vues | Vue : Face, 3/4, Côté, Dessus, Dessous, et « Plus ▾ » : trois-quarts gauche, profil gauche, contre-plongée, plongée, trois-quarts arrière, gros plans du gland, du dessous du gland (frein, V), du méat et du scrotum. Bouton Scrotum (afficher / masquer, annulable). Bouton Règle (règle de mesure posée sur le dos). Bouton Anatomie (organes internes) et bouton Coupe (coupe sagittale). |
 | Vue centrale | Rotation : clic gauche. Déplacement : Maj + clic gauche, ou clic milieu. Zoom : molette ou clic droit. Le panneau **Rotation X Y Z ⟲** du coin supérieur gauche bloque des axes de rotation (axes du monde) : X et Y libres (défaut) = platine, l'horizon reste droit et le modèle ne passe jamais à l'envers ; X, Y et Z = rotation libre ; un seul axe = rotation dans le plan perpendiculaire (Z seul : plan Oxy). ⟲ redresse la vue. Le choix est mémorisé. Pendant la rotation, le nombre d'images est limité à 60 par seconde et l'occlusion ambiante suspendue, pour ménager la carte graphique. |
 | Panneau Rendu | Affichage (surface, filaire, arêtes, couleurs par région / courbure / normales, lignes de sections et méridiens, silhouette, axe longitudinal, plans de référence et constructions du schéma, grille, règle de 10 cm, règle de mesure dorsale, coupe sagittale), Matériau (préréglages de peau, couleurs, variations de pigmentation, teinte des veines, éclairage de peau : diffusion, velouté, pores et ridules ; Phong ou PBR), Éclairage (Studio, Face, Rasante, Contre-jour, Kit VTK, occlusion ambiante), Référence (image en plan 3D ou en arrière-plan), Caméra (parallèle / perspective, angle de vue), Comparer (voir ci-dessous). |
+| Onglet Couleurs | Rendu › Couleurs. La peau est partagée en zones indépendantes des parties du modèle (`donnees/zones_couleur.json`) : pubis et socle, tige, bande sous la couronne (cicatrice de circoncision, reste de muqueuse), gland, couronne, frein, méat, scrotum, creux des plis du scrotum, raphé. Les zones sont peintes de bas en haut, chacune par-dessus les précédentes. **Emplacements de couleur** « Couleur de peau n°1… » : 1 à 3 sont les couleurs Peau, Gland et Scrotum du matériau ; le n°4 (plis du scrotum) suit la couleur du scrotum tant qu'on n'en a pas choisi (↺ l'y ramène) ; « Ajouter un emplacement » en crée d'autres. Chaque zone prend un emplacement, ou « Couleur du dessous » (elle ne change alors rien), et a un curseur de **netteté** pour sa jonction avec ce qu'elle recouvre : 0 % long dégradé, 100 % coupure franche. Survoler une zone la surligne en 3D ; « Afficher les zones » peint chacune d'une couleur repère. Enregistré avec le matériau (fichiers, favoris). |
 | Comparaison de taille | Onglet Rendu › Comparer, ou menu **Objet ▾** de la barre des vues. Pose un objet familier à côté du modèle, couché le long de la verge ou debout sur le sol : canette de soda 33 cl, bouteille d'eau 50 cl (translucide), feuille A4 graduée au centimètre, carte bancaire, smartphone, stylo à bille, banane, balle de tennis, œuf de poule, pièce de 1 €. L'onglet liste les rapports du modèle à des repères courants, du plus proche au plus éloigné, pour la longueur à la règle (main adulte, avant-bras, empan, pied, majeur, pouce, feuille A4…), la circonférence (poignet, canette, balle de tennis, pouce), la largeur (paume, canette, pouce) et le volume (canette, bouteille, balle de tennis, œuf) : par exemple 0,73 × une main adulte. Quand un objet est choisi, les rapports avec cet objet viennent en tête. Les valeurs sont des moyennes d'adultes arrondies et des formats normalisés : un ordre de grandeur, pas une mesure précise. L'objet est enregistré avec l'état de la scène. |
 | Panneau Mesures | En tête, la longueur mesurée à la règle et la longueur os pressé. Puis les cotes du schéma mesurées sur le modèle (h_d, h_v et w dans chaque plan, angles entre plans), circonférences, longueurs, volume, aires, recalculés à chaque changement ; bouton d'analyse de la qualité du maillage. |
 | Barre d'état | Nombre de sommets et de faces, temps de construction et d'affichage, alertes (auto-intersection possible, etc.). |
@@ -392,19 +396,22 @@ modeleur/
   rendu/scene.py         moteur de rendu PyVista : acteurs mis à jour en place, matériaux,
                          éclairage, extras (isolignes, silhouette, règles…), image de référence
   rendu/peau.py          couleurs de peau procédurales et éclairage de peau (GLSL injecté)
+  rendu/zones.py         zones de couleur de la peau : masques, dégradés, emplacements
   rendu/objets.py        maillages et placement des objets de comparaison
   donnees.py             accès aux fichiers de données de donnees/
   comparaison.py         objets et repères de taille, rapports (sans Qt ni VTK)
   fichiers/              importation / exportation : JSON, OBJ, STL, PNG et cartes ; favoris
   interface/             interface PySide6 : fenêtre, panneaux générés depuis les métadonnées,
                          onglets des réglages (organisation.py), planches cotées (schemas.py),
-                         onglets Favoris et Réglages (panneau_reglages.py), thème et taille du
+                         onglet Couleurs (panneau_couleurs.py), onglets Favoris et Réglages
+                         (panneau_reglages.py), thème et taille du
                          texte (apparence.py), dialogues, annulation
 tests/                   tests géométriques, de performance et d'interface (pytest)
 prereglages/             jeux de paramètres JSON
 donnees/                 données modifiables, hors du code :
   prenoms.txt            prénoms tirés au hasard (un par ligne)
   materiaux.json         préréglages de matériau (couleurs de peau, argile, plâtre…)
+  zones_couleur.json     zones de couleur de la peau et emplacements (onglet Couleurs)
   comparaison.json       objets de comparaison et repères de taille
 ```
 
@@ -438,7 +445,9 @@ accolades : `tr("Ouvrir {nom}", nom=…)`) et ajouter sa traduction dans `traduc
 tests signalent tout texte passé à `tr()` sans traduction anglaise.
 
 **Ajouter des données (sans code).** Les listes et préréglages vivent dans `donnees/`, pas dans le
-code : prénoms (`prenoms.txt`), préréglages de matériau (`materiaux.json`, chaque entrée part
+code : prénoms (`prenoms.txt`), zones de couleur de la peau (`zones_couleur.json` : ordre,
+emplacement et netteté par défaut, paramètres ; le `type` d'une zone choisit un des calculs de
+`rendu/zones.py`), préréglages de matériau (`materiaux.json`, chaque entrée part
 d'une `base`), objets de comparaison et repères de taille (`comparaison.json` ; la `forme` d'un
 objet choisit un des maillages de `rendu/objets.py`). Les clés commençant par `_` sont des
 commentaires. `tests/test_donnees.py` vérifie ces fichiers (champs connus, couleurs valides,
@@ -687,8 +696,14 @@ règle jusqu'à l'os (protocole BPEL, le plus utilisé dans les études).
 
 ### Rendu de la peau
 
-- **Couleurs par sommet** : pubis, tige un peu plus pigmentée, gland, couronne et sillon plus
-  soutenus, méat plus rouge, creux des rides du scrotum plus sombres. Trois octaves de bruit 3D
+- **Zones de couleur** (`rendu/zones.py`) : chaque zone donne à chaque sommet une distance
+  signée d (cm, > 0 dedans) à son bord, tirée des attributs du maillage (position axiale,
+  distance au pied du sillon de son méridien, arc depuis le méridien ventral, poids du gland et
+  du scrotum, profondeur des plis, régions). Son masque vaut m = s(½ + d / l), s(t) = 3t² − 2t³,
+  avec une largeur de dégradé l = l_min + (l_max − l_min)(1 − netteté)², de 3 cm (0 %) à 0,2 mm
+  (100 %). Les zones sont peintes de bas en haut : c ← (1 − m) c + m · couleur de leur emplacement.
+- **Couleurs par sommet** : par-dessus les zones, tige un peu plus pigmentée, couronne et sillon
+  plus soutenus, méat plus rouge. Trois octaves de bruit 3D
   donnent des variations de pigmentation et de rougeur. Les veines teintent la peau. Les zones
   (couronne, sillon, méat) sont adoucies sur les sommets voisins, sans marches de la grille.
 - **Creux et plis assombris** (réglage « Creux et plis assombris ») : courbure concave mesurée
@@ -796,7 +811,7 @@ le prépuce est rétracté. Les pans convergent toujours en V vers le frein, sur
 ## Tests, performances et stabilité
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests            # 240 tests, environ 16 min
+.venv\Scripts\python.exe -m pytest tests            # 249 tests, environ 16 min
 .venv\Scripts\python.exe -m pytest tests\test_performance.py -s   # tableau des temps
 ```
 

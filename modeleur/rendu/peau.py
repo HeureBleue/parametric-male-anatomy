@@ -106,45 +106,38 @@ def humide(nom, piece) -> np.ndarray:
     return w.astype(np.float32)
 
 
+def lisseur(piece):
+    """Moyenne sur les voisins, 4 passes (zones par région sans marches de la grille)."""
+    if not len(np.asarray(piece.quads)):
+        return None
+    M = _moyenne_voisins(piece)
+    return lambda w: _adoucir(M, w)
+
+
 def couleurs(nom, piece, mt) -> np.ndarray:
-    """Couleurs RVB (uint8) des sommets d'une pièce pour le matériau `mt`."""
+    """Couleurs RVB (uint8) des sommets d'une pièce pour le matériau `mt`.
+
+    Couleur de base : zones de couleur (rendu/zones.py, donnees/zones_couleur.json), puis
+    variations procédurales (pigmentation, teintes du gland, muqueuse, veines, creux)."""
+    from . import zones as Z
     n = piece.nb_sommets
     P = piece.points
     att = piece.attributs
     var = mt.variation
-    if nom == "scrotum":
-        c = np.tile(_hex(mt.scrotum), (n, 1))
-        pli = att.get("pli")
-        if pli is not None:
-            creux = np.clip(pli, 0.0, 1.0)[:, None]
-            c = c * (1.0 - 0.16 * creux * np.array([0.8, 1.0, 1.0]))
-        amp = 1.4
-    else:
-        peau = _hex(mt.peau)
-        tige = peau * (1.0 - var * np.array([0.1, 0.18, 0.2]))   # tige un peu plus pigmentée que le pubis
-        a = att.get("axial", np.zeros(n))
-        w_t = F.rampe(a, -0.4, 1.2)[:, None]
-        c = (1.0 - w_t) * peau + w_t * tige
-        g = _hex(mt.gland)
-        w = np.clip(att.get("poids_gland", np.zeros(n)) * mt.teinte_gland, 0, 1)[:, None]
+    lisser = lisseur(piece)
+    c, ms = Z.melanger(nom, piece, mt, lisser)
+    amp = 1.4 if nom == "scrotum" else 1.0
+    if nom != "scrotum":
+        hors = (1.0 - ms["gland"]) * (1.0 - ms["scrotum"])
+        # tige un peu plus pigmentée que le pubis
+        c *= 1.0 - (var * ms["tige"] * hors)[:, None] * np.array([0.1, 0.18, 0.2])
         reg = att.get("region")
-        cg = np.tile(g, (n, 1))
-        if reg is not None and var > 0:
+        if reg is not None and var > 0 and lisser is not None:
             k = min(1.0, 2.0 * var)
-            # zones lissées sur le maillage : une teinte par zone franche dessinait les marches
-            # de la grille le long de la couronne
-            M = _moyenne_voisins(piece)
-            for zone, teinte in ((COURONNE, [0.05, 0.1, 0.08]), (SILLON, [0.1, 0.18, 0.15]),
-                                 (MEAT, [0.22, 0.45, 0.42])):
-                wz = _adoucir(M, (reg == zone).astype(float))[:, None]
-                cg *= 1.0 - k * wz * np.array(teinte)
-        c = (1.0 - w) * c + w * cg
-        amp = 1.0
-        if "poids_scrotum" in att:
-            ws = att["poids_scrotum"][:, None]
-            pli = np.clip(att["pli"], 0, 1)[:, None]
-            cs = _hex(mt.scrotum) * (1 - 0.16 * pli * np.array([0.8, 1.0, 1.0]))
-            c = (1 - ws) * c + ws * cs
+            for zone_g, teinte in ((COURONNE, [0.05, 0.1, 0.08]), (SILLON, [0.1, 0.18, 0.15]),
+                                   (MEAT, [0.22, 0.45, 0.42])):
+                wz = (lisser((reg == zone_g).astype(float)) * ms["gland"])[:, None]
+                c *= 1.0 - k * wz * np.array(teinte)
     muq = att.get("muqueuse")
     if nom != "scrotum" and muq is not None:
         # feuillet interne du prépuce déplié sur la tige : plus rosé, vers la teinte du gland

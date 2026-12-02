@@ -75,11 +75,12 @@ def raccorder(verge, sac, axe, longueur_racine):
     axial = verge.attributs["axial"]
     anneau = int(np.argmin(abs(np.median(axial[idx], axis=1) - longueur_racine)))
     anneau = int(np.clip(anneau, 2, nt - 3))
-    noms = ("axial", "angle", "rayon", "poids_gland", "veine", "muqueuse", "pli", "region")
+    noms = ("axial", "angle", "rayon", "poids_gland", "veine", "muqueuse", "pli", "region", "avant_sillon")
+    absents = {"avant_sillon": 99.0}                # valeur d'un attribut absent (scrotum : loin du sillon)
 
     def solide(piece, scrotal):
         n = piece.nb_sommets
-        valeurs = [piece.attributs.get(k, np.zeros(n)) for k in noms]
+        valeurs = [piece.attributs.get(k, np.full(n, absents.get(k, 0.0))) for k in noms]
         if scrotal:
             loc = piece.points - piece.points.mean(axis=0)
             uv = np.column_stack((np.arctan2(loc[:, 0], loc[:, 2]) / (2*np.pi) % 1,

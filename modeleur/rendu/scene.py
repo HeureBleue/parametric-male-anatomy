@@ -60,6 +60,11 @@ class Affichage:
     couleur_aretes: str = "#3a2a2a"
 
 
+def _zones():
+    from . import zones
+    return zones
+
+
 @dataclass
 class Materiau:
     prereglage: str = "Peau claire"
@@ -84,6 +89,11 @@ class Materiau:
     variation: float = 0.5                # variations de pigmentation
     humidite: float = 0.6                 # muqueuses (gland, méat, feuillet interne) : reflet humide
     occlusion: float = 0.6                # creux, plis et sillons assombris
+    # zones de couleur (rendu/zones.py, donnees/zones_couleur.json) : peau, gland et scrotum sont
+    # les emplacements 1 à 3 ; les suivants ici ("" : couleur dérivée)
+    emplacements_sup: list = field(default_factory=lambda: _zones().emplacements_sup_par_defaut())
+    zones: dict = field(default_factory=dict)          # zone → emplacement (absente : défaut)
+    nettete: dict = field(default_factory=dict)        # zone → netteté du bord, 0–1 (absente : défaut)
 
 
 def _charger_materiaux() -> dict:
@@ -154,6 +164,8 @@ class Scene:
         self._camera_initialisee = False
         self._ssao_actif = False
         self._ssao_suspendu = False
+        self.zones_visibles = False             # onglet Couleurs : zones en fausses couleurs
+        self.zone_survolee: str | None = None   # zone surlignée (survol de sa ligne)
         self._anat: dict[str, object] = {}     # acteurs des organes internes et des faces de coupe
         self.appliquer_eclairage(rendre=False)
 
@@ -207,7 +219,28 @@ class Scene:
             m.point_data["rgb"] = np.round((piece.normales * 0.5 + 0.5) * 255).astype(np.uint8)
 
     def _rgb_materiau(self, nom, piece):
+        from . import zones
+        if self.zones_visibles or self.zone_survolee:
+            return zones.apercu(nom, piece, self.materiau, peau.lisseur(piece),
+                                fausses_couleurs=self.zones_visibles, survol=self.zone_survolee,
+                                base=None if self.zones_visibles else peau.couleurs(nom, piece, self.materiau))
         return peau.couleurs(nom, piece, self.materiau)
+
+    def montrer_zones(self, visibles=None, survol=False):
+        """Onglet Couleurs : zones en fausses couleurs et/ou une zone surlignée (survol=None : aucune)."""
+        if visibles is not None:
+            self.zones_visibles = bool(visibles)
+        if survol is not False:
+            self.zone_survolee = survol
+        self._maj_rgb()
+
+    def _maj_rgb(self):
+        if self.modele is None or self.affichage.couleurs != "Matériau":
+            return
+        for nom, m in self.maillages.items():
+            if nom in self.modele.pieces:
+                m.point_data["rgb"] = self._rgb_materiau(nom, self.modele.pieces[nom])
+        self.pl.render()
 
     # ------------------------------------------------------------------ peau (GLSL)
     def _shader_peau_actif(self):

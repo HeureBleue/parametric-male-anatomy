@@ -916,6 +916,8 @@ def _construire(rv, sac, p, apercu):
         att[cle_a] = out
     att["region"][base:] = SCROTUM
     att["axial"][base:] = -1.0
+    if "avant_sillon" in att:
+        att["avant_sillon"][base:] = 99.0           # poche : loin du sillon
     att["poids_scrotum"] = F.transition(np.clip((dist + 0.8) / 2.6, 0.0, 1.0))
     pli = np.zeros(n)
     pli[base:] = np.clip(-profil[base:] * poids_r[base:] * sc.rides, -1.0, 1.0)
