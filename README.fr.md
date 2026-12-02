@@ -280,8 +280,13 @@ Le prépuce, le scrotum, le socle et les détails de surface sont rebranchés su
 **Favoris** : dossier `favoris/` du programme. Chaque favori est un fichier de paramètres
 ordinaire `fav_<nom>_<date>.json` (il s'ouvre aussi par Fichier › Ouvrir), plus son nom, sa
 couleur de peau et quelques mesures, et une vignette `fav_<nom>_<date>.png`. Sans nom saisi, le
-favori reçoit un prénom masculin, français ou anglais, tiré au hasard (pas déjà pris si possible). Renommer ne change
-que le nom dans le JSON.
+favori reçoit un prénom tiré au hasard (pas déjà pris si possible). Renommer ne change que le
+nom dans le JSON.
+
+**Prénoms** : ils sont listés dans `prenoms.txt`, à la racine du programme, un par ligne (`#`
+commence un commentaire). On peut en ajouter ou en retirer à volonté : le fichier est relu à
+chaque tirage, sans relancer. Le bouton 🎲 des boîtes « Ajouter aux favoris » et « Renommer », et
+Fichier › Autre prénom au hasard (Ctrl+R), en tirent un autre.
 
 **Nom du modèle** : jamais « sans titre ». Un nouveau modèle (Nouveau, préréglage) reçoit un
 prénom tiré au hasard, repris dans le titre de la fenêtre, proposé à l'enregistrement
@@ -373,6 +378,7 @@ modeleur/
     fonctions.py         briques : transitions C∞, bosses angulaires, superellipses, max lissé
     axe.py               axe longitudinal, flexions θ_p et θ_d, repère à rotation minimale
     verge.py             profils, sections, gland, prépuce, socle, détails ; balayage → maillage
+    pubis.py             face avant du socle : mont du pubis, périnée, cuisses, plis de l'aine
     scrotum.py           sac simulé : membrane, testicules, pesanteur, contacts (L-BFGS
                          préconditionné), subdivision de Catmull-Clark, rides ; forme analytique
     veines.py            réseau de veines ramifié (arbre aléatoire), relief et visibilité
@@ -480,9 +486,10 @@ les plans normaux à l'axe : un plan est perpendiculaire à T, et sa coupe est l
     niveau de l'axe, comme dans la vue du dessus.
   - L'exposant n(φ) passe en douceur de 2 (côté ventral) à 2 + 2 × aplatissement (côté dorsal).
     b et n sont C∞ en φ : le contour est C².
-- **Entre les plans.** h_d, h_v et w suivent des splines cubiques naturelles (C²) par leurs
-  valeurs aux trois plans. Au-delà, le prolongement est affine (C², la dérivée seconde étant nulle
-  aux extrémités).
+- **Entre les plans.** h_d, h_v et w suivent une interpolation cubique d'Hermite monotone par
+  morceaux (PCHIP, C¹) par leurs valeurs aux trois plans : aucun dépassement entre les plans, et
+  un extremum tombe exactement sur son plan (la largeur intermédiaire est la largeur au plan
+  intermédiaire, pas un peu plus loin le long de l'axe). Au-delà, le prolongement est affine (C¹).
 - **Corps spongieux.**
   - C'est le disque de centre (0, −δ_s) et de rayon R_s.
   - Près de la ligne médiane ventrale, le contour suit l'arc concentrique au corps spongieux qui
@@ -534,6 +541,15 @@ les plans normaux à l'axe : un plan est perpendiculaire à T, et sa coupe est l
   - Plaque en superellipse bombée.
   - La jonction avec la tige est un congé G2 (quart de superellipse d'exposant 3) de rayon
     réglable. Le plan proximal est placé à la fin de ce congé.
+  - La face avant est un vrai pubis (`geometrie/pubis.py`), champ de hauteur z = −h(x, y)
+    partagé par la verge, la simulation du scrotum et la peau unique :
+    h = H_m·(1 − ψ(w)) (mont du pubis, qui recule vers le bord) + g(ρ)·[p·s(t)·c(x) + pli de l'aine].
+    Le périnée recule de p sous la racine (s(t) = t²(2 − t), t = descente vers le bas du socle),
+    seulement entre les cuisses (c(x) = exp(−(x/e)⁴), e = demi-écart des cuisses) ; les cuisses
+    restent en avant et encadrent le scrotum. g(ρ) garde la paroi plane là où le congé la
+    rejoint, et un rayon saturé donne une pente radiale nulle au bord arrondi.
+  - Le scrotum pend sous la racine, adossé à cette paroi (son centre suit le périnée qui
+    recule), au lieu d'être posé devant une plaque plate.
 - **Détails.**
   - Raphé ventral.
   - Veines : réseau ramifié, voir plus bas.
@@ -767,7 +783,7 @@ le prépuce est rétracté. Les pans convergent toujours en V vers le frein, sur
 ## Tests, performances et stabilité
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests            # 228 tests, environ 16 min
+.venv\Scripts\python.exe -m pytest tests            # 236 tests, environ 16 min
 .venv\Scripts\python.exe -m pytest tests\test_performance.py -s   # tableau des temps
 ```
 

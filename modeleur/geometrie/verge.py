@@ -44,7 +44,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d, uniform_filter1d
 
 from . import fonctions as F
@@ -157,7 +157,10 @@ class Profil:
         noeuds = [self.a_p, self.a_i, self.a_d]
 
         def spline(valeurs):
-            return CubicSpline(noeuds, valeurs, bc_type="natural")
+            # cubique d'Hermite monotone par morceaux (PCHIP) : pas de dépassement entre les
+            # plans ; un extremum tombe exactement sur son plan (la largeur intermédiaire est
+            # bien la largeur maximale au plan intermédiaire, pas plus loin le long de l'axe)
+            return PchipInterpolator(noeuds, valeurs)
         self._splines = (
             spline([ep.dorsale_proximale, ep.dorsale_intermediaire, ep.dorsale_distale]),
             spline([ep.ventrale_proximale, ep.ventrale_intermediaire, ep.ventrale_distale]),
@@ -212,8 +215,8 @@ class Profil:
 
     # ---------------------------------------------------------------- tige
     def cotes(self, a):
-        """h_d(a), h_v(a), w(a) : splines par les trois plans, prolongement affine au-delà
-        (la dérivée seconde d'une spline naturelle est nulle aux extrémités : raccord C²)."""
+        """h_d(a), h_v(a), w(a) : interpolation monotone (PCHIP) par les trois plans,
+        prolongement affine au-delà (raccord C¹)."""
         ac = np.clip(a, self.a_p, self.a_d)
         return [np.maximum(sp(ac) + sp(ac, 1) * (a - ac), 0.3) for sp in self._splines]
 
@@ -626,11 +629,15 @@ def _prefixe(phi, r_in, so, a0):
     nphi = len(phi)
     r_in = r_in[:, None]
     if so.present:
+        from .pubis import recul, relief_socle
         R_w = contour_socle(phi, so)[:, None]
         e = min(so.arrondi, 0.45 * so.epaisseur)
         R_w = np.maximum(R_w, r_in + e + 1.0)
-        H_m = so.bombement
-        D = max(so.epaisseur, H_m + 2 * e + 0.3)
+        relief = relief_socle(so)
+        sin_p, cos_p = np.sin(phi)[:, None], np.cos(phi)[:, None]
+        # recul de la face avant au bord (par méridien) : mont du pubis + relief du bas
+        H_m = recul(-(R_w - e) * sin_p, (R_w - e) * cos_p, r_in, R_w - e, so.bombement, relief)
+        D = max(so.epaisseur, float(np.max(H_m)) + 2 * e + 0.3)
         u = np.linspace(0.0, 1.0, 40)[None, :]
         c, s = F.arc_superellipse(18, 3.0)
         c, s = c[None, :], s[None, :]
@@ -643,10 +650,11 @@ def _prefixe(phi, r_in, so, a0):
         a3, r3 = (-D + e) + v * ((-H_m - e) - (-D + e)), np.broadcast_to(R_w, (nphi, 14))
         # arrondi avant : de (−H_m−e, R_w) à (−H_m, R_w−e)
         a4, r4 = (-H_m - e) + e * s, (R_w - e) + e * c
-        # face avant : de R_w−e à r_in, recul −H_m → 0 avec pentes nulles aux deux bouts
-        w = np.linspace(0.0, 1.0, 48)[None, :]
+        # face avant : de R_w−e à r_in ; champ de hauteur commun avec le scrotum (pubis.py),
+        # pentes radiales nulles aux deux bouts
+        w = np.linspace(0.0, 1.0, 64)[None, :]
         r5 = (R_w - e) + w * (r_in - (R_w - e))
-        a5 = -H_m * (1.0 - F.transition(w))
+        a5 = -recul(-r5 * sin_p, r5 * cos_p, r_in, R_w - e, so.bombement, relief)
         bc = lambda x: np.broadcast_to(x, (nphi, x.shape[1]))  # noqa: E731
         A = np.concatenate([bc(a1), bc(a2)[:, 1:], bc(a3)[:, 1:], bc(a4)[:, 1:], bc(a5)[:, 1:-1]], axis=1)
         Rr = np.concatenate([bc(r1), bc(r2)[:, 1:], bc(r3)[:, 1:], bc(r4)[:, 1:], bc(r5)[:, 1:-1]], axis=1)
@@ -664,10 +672,12 @@ def _prefixe(phi, r_in, so, a0):
 
 
 def _paroi_socle(phi, r_in, so):
-    """Données de la face avant du socle (mêmes formules que `_prefixe`) : (φ, r_in, R_w, e, H_m)."""
+    """Données de la face avant du socle (mêmes formules que `_prefixe`) :
+    (φ, r_in, R_w, e, H_m, relief du bas) ; voir pubis.recul."""
+    from .pubis import relief_socle
     e = min(so.arrondi, 0.45 * so.epaisseur)
     R_w = np.maximum(contour_socle(phi, so), r_in + e + 1.0)
-    return phi, np.asarray(r_in, dtype=float), R_w, e, so.bombement
+    return phi, np.asarray(r_in, dtype=float), R_w, e, so.bombement, relief_socle(so)
 
 
 # --------------------------------------------------------------------------- échantillonnage

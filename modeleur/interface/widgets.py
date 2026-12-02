@@ -250,3 +250,34 @@ def icone_epingle(couleur="#9aa4b2") -> QIcon:
         p.setPen(QPen(c, 1.5, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(8, 9.5), QPointF(8, 15))
     return _icone(dessin, couleur)
+
+
+def demander_nom(parent, titre, invite, texte, dossier_favoris):
+    """Boîte « nom » avec un bouton 🎲 qui tire un autre prénom dans prenoms.txt.
+    Renvoie (nom, ok) comme QInputDialog.getText."""
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLineEdit, QToolButton, QVBoxLayout
+    from ..fichiers import favoris as FV
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(titre)
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(QLabel(invite))
+    ligne = QHBoxLayout()
+    champ = QLineEdit(texte)
+    champ.selectAll()
+    de = QToolButton()
+    de.setObjectName("prenom_au_hasard")
+    de.setText("🎲")
+    de.setToolTip(tr("Autre prénom au hasard (liste : prenoms.txt, à la racine du programme)"))
+    de.clicked.connect(lambda: champ.setText(FV.nom_aleatoire(dossier_favoris, sauf=champ.text().strip())))
+    ligne.addWidget(champ, 1)
+    ligne.addWidget(de)
+    lay.addLayout(ligne)
+    boutons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    boutons.accepted.connect(dlg.accept)
+    boutons.rejected.connect(dlg.reject)
+    lay.addWidget(boutons)
+    dlg.champ, dlg.de = champ, de
+    if getattr(parent, "_dialogue_nom_test", None):   # tests : inspecter la boîte sans l'afficher
+        return parent._dialogue_nom_test(dlg)
+    ok = dlg.exec() == QDialog.Accepted
+    return champ.text(), ok

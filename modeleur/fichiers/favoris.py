@@ -54,35 +54,33 @@ def lister(dossier) -> list[Favori]:
     return favoris
 
 
-PRENOMS_FRANCAIS = (
-    "Adrien", "Alexandre", "Antoine", "Arthur", "Aurélien", "Baptiste", "Basile", "Benjamin", "Bastien",
-    "Camille", "Clément", "Cyril", "Damien", "David", "Denis", "Dimitri", "Édouard", "Élie", "Émile",
-    "Étienne", "Fabien", "Félix", "Florian", "Franck", "Gabriel", "Gaspard", "Grégoire", "Guillaume",
-    "Hugo", "Ilyes", "Jules", "Julien", "Karim", "Kevin", "Léo", "Léon", "Lucas", "Louis", "Malik",
-    "Marc", "Marius", "Martin", "Mathis", "Maxime", "Mehdi", "Nathan", "Nicolas", "Noé", "Olivier",
-    "Oscar", "Pablo", "Paul", "Pierre", "Quentin", "Raphaël", "Rémi", "Romain", "Samuel", "Sacha",
-    "Simon", "Stéphane", "Théo", "Thomas", "Timothée", "Tristan", "Valentin", "Victor", "Vincent",
-    "Xavier", "Yanis", "Yann", "Youssef", "Zacharie",
-)
-PRENOMS_ANGLAIS = (
-    "Aaron", "Adam", "Aiden", "Andrew", "Austin", "Ben", "Blake", "Brandon", "Brian", "Caleb", "Carter",
-    "Charlie", "Chris", "Connor", "Daniel", "Dylan", "Eli", "Ethan", "Evan", "Finn", "George", "Grant",
-    "Harry", "Henry", "Isaac", "Jack", "Jacob", "James", "Jason", "Jayden", "Jordan", "Josh", "Kyle",
-    "Liam", "Logan", "Luke", "Mason", "Matthew", "Michael", "Miles", "Noah", "Oliver", "Owen", "Patrick",
-    "Peter", "Riley", "Ryan", "Sam", "Scott", "Sean", "Owen", "Tyler", "Wesley", "William", "Wyatt",
-)
-PRENOMS = tuple(dict.fromkeys(PRENOMS_FRANCAIS + PRENOMS_ANGLAIS))    # sans doublon
+FICHIER_PRENOMS = Path(__file__).resolve().parents[2] / "prenoms.txt"
 
 
-def nom_aleatoire(dossier, rng=None) -> str:
-    """Prénom masculin tiré au hasard, pas encore pris dans le dossier (sinon suivi d'un numéro)."""
+def prenoms(fichier=None) -> tuple:
+    """Prénoms de prenoms.txt (un par ligne, # = commentaire), sans doublon. Relu à chaque appel :
+    on peut en ajouter sans relancer le programme."""
+    try:
+        texte = Path(fichier or FICHIER_PRENOMS).read_text(encoding="utf-8-sig")
+    except OSError:
+        texte = ""
+    noms = (l.strip() for l in texte.splitlines())
+    return tuple(dict.fromkeys(n for n in noms if n and not n.startswith("#"))) or ("Modèle",)
+
+
+def nom_aleatoire(dossier, rng=None, sauf=None, fichier=None) -> str:
+    """Prénom tiré au hasard dans prenoms.txt, pas encore pris dans le dossier des favoris
+    (sinon suivi d'un numéro), et différent de `sauf` (le nom actuel) quand c'est possible."""
     import random
     rng = rng or random.Random()
+    tous = prenoms(fichier)
     noms = {f.nom for f in lister(dossier)}
-    libres = [n for n in PRENOMS if n not in noms]
-    if libres:
-        return rng.choice(libres)
-    base = rng.choice(PRENOMS)
+    libres = [n for n in tous if n not in noms]
+    if [n for n in libres if n != sauf]:
+        return rng.choice([n for n in libres if n != sauf])
+    if libres:                                   # seul prénom libre : le nom actuel, gardé
+        return libres[0]
+    base = rng.choice([n for n in tous if n != sauf] or list(tous))
     k = 2
     while f"{base} {k}" in noms:
         k += 1

@@ -170,6 +170,21 @@ def test_cotes_du_schema_respectees(graine):
     assert m.mesures["Longueur totale (axe)"] == pytest.approx(L)
 
 
+def test_largeur_intermediaire_maximale_au_plan():
+    """Plus large au plan intermédiaire qu'aux deux autres : le maximum de w est sur ce plan
+    et vaut la largeur réglée (pas de dépassement plus loin le long de l'axe), même avec des
+    longueurs très inégales."""
+    p = _sans_details(P.Parametres())
+    p.axe.longueur_proximale, p.axe.longueur_intermediaire = 2.0, 7.0
+    p.largeurs.intermediaire = p.largeurs.proximale + 1.5
+    m = construire_modele(p)
+    a_i = p.socle.rayon_raccord + p.axe.longueur_proximale
+    a = np.linspace(a_i - 1.5, a_i + 6.0, 31)
+    w = np.array([sum(_coupe_maillage(m, x)[2:]) for x in a])
+    assert w.max() == pytest.approx(p.largeurs.intermediaire, rel=5e-3)
+    assert abs(a[np.argmax(w)] - a_i) < 0.5
+
+
 def test_relation_spongieux_tangent():
     """Schéma C : si δ_s + R_s dépasse h_v, le corps spongieux fait saillie et h_v = δ_s + R_s."""
     p = _sans_details(P.Parametres())

@@ -142,7 +142,16 @@ def test_endurance_memoire(fenetre):
     for _ in range(20):
         f._sur_valeur("axe", "longueur_proximale", rng.uniform(3, 8))
         attendre(app, f)
-    avant = memoire_processus_mo()
+
+    def sans_caches():
+        # les caches de calcul sont bornés par construction (120 + 60 Mo) : on mesure les fuites
+        import gc
+        from modeleur.geometrie import peau_unique, scrotum
+        peau_unique._CACHE.clear()
+        scrotum._CACHE.clear()
+        gc.collect()
+        return memoire_processus_mo()
+    avant = sans_caches()
     # comme un utilisateur qui fait glisser les curseurs : aperçus allégés, puis une
     # reconstruction complète à chaque relâchement (tous les 25 tours)
     try:
@@ -158,7 +167,7 @@ def test_endurance_memoire(fenetre):
     finally:
         f._sur_glissement(False)
         attendre(app, f)
-    apres = memoire_processus_mo()
+    apres = sans_caches()
     print(f"\nInterface : mémoire {avant:.0f} -> {apres:.0f} Mo après 300 modifications")
     assert apres - avant < 150
 
@@ -233,15 +242,33 @@ def test_favoris(fenetre):
 
 def test_nom_du_modele(fenetre):
     """Jamais « sans titre » : un nouveau modèle reçoit un prénom, repris par l'enregistrement."""
-    from modeleur.fichiers.favoris import PRENOMS
+    from modeleur.fichiers.favoris import prenoms
     f, app, d = fenetre
     f.nouveau()
-    assert f.chemin is None and f.nom.split(" ")[0] in PRENOMS
+    assert f.chemin is None and f.nom.split(" ")[0] in prenoms()
     assert f.nom in f.windowTitle() and "sans titre" not in f.windowTitle()
     assert f._nom_base() and f._nom_base() != "modele"
     f.chemin = d / "Paul.json"
     f._titre()
     assert "Paul.json" in f.windowTitle()
+    # autre prénom au hasard : menu (Ctrl+R) et bouton 🎲 de la boîte « nom »
+    f.chemin = None
+    avant = f.nom
+    f.changer_prenom()
+    assert f.nom != avant and f.nom in f.windowTitle()
+    vus = []
+
+    def boite(dlg):
+        vus.append(dlg.champ.text())
+        dlg.de.click()
+        vus.append(dlg.champ.text())
+        return dlg.champ.text(), False             # annulé : aucun favori ajouté
+    f._dialogue_nom_test = boite
+    try:
+        assert f.ajouter_favori() is None
+    finally:
+        del f._dialogue_nom_test
+    assert vus[0] == f.nom and vus[1] != vus[0] and vus[1] in prenoms()
 
 
 def test_vues_gros_plans_et_sections(fenetre):

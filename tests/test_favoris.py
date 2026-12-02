@@ -52,14 +52,32 @@ def test_fichiers_illisibles_ignores(tmp_path):
 def test_nom_aleatoire(tmp_path):
     import random
     rng = random.Random(1)
+    liste = tmp_path / "prenoms.txt"
+    liste.write_text("# commentaire\nAlbert\n\nBruno\nCyril\nDidier\nÉmile\nFélix\nGaston\nAlbert\n", encoding="utf-8")
+    assert FV.prenoms(liste) == ("Albert", "Bruno", "Cyril", "Didier", "Émile", "Félix", "Gaston")
+    dossier = tmp_path / "favoris"
     noms = set()
     for _ in range(5):
-        nom = FV.nom_aleatoire(tmp_path, rng)
-        assert nom in FV.PRENOMS and nom not in noms
-        fav = FV.ajouter(tmp_path, nom, P.Parametres())
+        nom = FV.nom_aleatoire(dossier, rng, fichier=liste)
+        assert nom in FV.prenoms(liste) and nom not in noms
+        fav = FV.ajouter(dossier, nom, P.Parametres())
         assert FV._slug(nom) in fav.chemin.name
         noms.add(nom)
-    for n in FV.PRENOMS:                 # tous pris : un numéro est ajouté
+    for n in FV.prenoms(liste):          # tous pris : un numéro est ajouté
         if n not in noms:
-            FV.ajouter(tmp_path, n, P.Parametres())
-    assert FV.nom_aleatoire(tmp_path, rng).split(" ")[-1].isdigit()
+            FV.ajouter(dossier, n, P.Parametres())
+    assert FV.nom_aleatoire(dossier, rng, fichier=liste).split(" ")[-1].isdigit()
+    # le fichier livré avec le programme est lisible et fourni
+    assert len(FV.prenoms()) > 50
+
+
+def test_nom_aleatoire_change_de_nom(tmp_path):
+    """Le bouton « autre prénom » ne retombe jamais sur le nom actuel s'il en reste un autre."""
+    import random
+    liste = tmp_path / "prenoms.txt"
+    liste.write_text("Albert\nBruno\n", encoding="utf-8")
+    rng = random.Random(3)
+    assert {FV.nom_aleatoire(tmp_path, rng, sauf="Albert", fichier=liste) for _ in range(20)} == {"Bruno"}
+    liste.write_text("Albert\n", encoding="utf-8")         # un seul prénom : on le garde
+    assert FV.nom_aleatoire(tmp_path, rng, sauf="Albert", fichier=liste) == "Albert"
+    assert FV.prenoms(tmp_path / "absent.txt") == ("Modèle",)

@@ -653,6 +653,12 @@ def _planche_I(p, d: Dessin):
     d.lin(("socle", "hauteur_bas"), [-dl - 0.6, 0], [-dl - 0.6, -hb], 0.0)
     d.trait([[-dl - 0.8, 0], [0, 0]], "fin")
     d.repere(("socle", "arrondi"), [dl - r * 0.3, hh - r * 0.3], [dl + 1.0, hh + 1.0])
+    # entrejambe : l'espace entre les cuisses recule, les plis de l'aine le bordent
+    ec, rv0 = min(so.ecart_cuisses, dl - 0.3), p.largeurs.proximale / 2
+    for sg in (1, -1):
+        d.trait([[sg * ec, -rv0 - 0.4], [sg * ec, -hb + 0.3]], "construction")
+    d.lin(("socle", "ecart_cuisses"), [0, -hb + 0.6], [ec, -hb + 0.6], 0.0)
+    d.repere(("socle", "pli_aine"), [-ec, -rv0 - 1.5], [-dl - 1.2, -hb - 0.6])
     d.texte([0, -hb - 1.5], "de face")
     # --- de côté : paroi bombée, épaisseur, raccord, coussinet
     x0 = dl + 7.0 + so.epaisseur
@@ -661,6 +667,10 @@ def _planche_I(p, d: Dessin):
     d.trait(np.concatenate([np.c_[front, y], [[x0 - so.epaisseur - so.bombement, hh],
                                               [x0 - so.epaisseur - so.bombement, -hb]]]), "corps", True)
     d.trait(np.c_[front - so.coussinet, y], "construction")
+    # milieu de l'entrejambe : le périnée recule sous la racine
+    t = np.clip(-y / max(hb, 1.0), 0, 1)
+    d.trait(np.c_[front - so.recul_perinee * t * t * (2 - t), y], "construction")
+    d.lin(("socle", "recul_perinee"), [front[0] - so.recul_perinee, -hb - 1.2], [front[0], -hb - 1.2], 0.0)
     rv = p.largeurs.proximale / 2
     rr = so.rayon_raccord
     d.trait(np.c_[[x0 + rr, x0 + 6, x0 + 6, x0 + rr], [rv, rv, -rv, -rv]], "corps", True)

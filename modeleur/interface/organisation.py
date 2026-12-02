@@ -77,7 +77,8 @@ ONGLETS = [
         ("Socle pubien", False, [
             ("socle", "present"), ("socle", "rayon_raccord"), ("socle", "demi_largeur"),
             ("socle", "hauteur_haut"), ("socle", "hauteur_bas"), ("socle", "epaisseur"),
-            ("socle", "bombement"), ("socle", "arrondi"), ("socle", "coussinet")]),
+            ("socle", "bombement"), ("socle", "recul_perinee"), ("socle", "ecart_cuisses"),
+            ("socle", "pli_aine"), ("socle", "arrondi"), ("socle", "coussinet")]),
     ]),
     ("Interne", "Anatomie interne et finesse du maillage (planche J)", [
         ("Enveloppes", True, [

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from ..fichiers import favoris as FV
@@ -169,7 +169,8 @@ class PanneauFavoris(QWidget):
         return fav
 
     def renommer_dialogue(self, fav):
-        nom, ok = QInputDialog.getText(self, tr("Renommer le favori"), tr("Nom :"), text=fav.nom)
+        from .widgets import demander_nom
+        nom, ok = demander_nom(self, tr("Renommer le favori"), tr("Nom :"), fav.nom, self.dossier)
         if ok:
             self.renommer(fav, nom)
 

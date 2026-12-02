@@ -93,6 +93,9 @@ REGLAGES = {
     "socle.epaisseur": ("Thickness", ""),
     "socle.bombement": ("Pubic bulge", "Projection of the mons pubis: the wall recedes moving away from the base of the penis."),
     "socle.arrondi": ("Edge rounding", ""),
+    "socle.recul_perinee": ("Perineum recession", "Below the root, the skin does not go straight down: it recedes towards the crotch. Recession reached at the bottom of the base; the scrotum hangs in this hollow, under the penis."),
+    "socle.ecart_cuisses": ("Half gap between the thighs", "Half-width of the space between the thighs: only this space recedes, the thighs stay forward on either side of the scrotum."),
+    "socle.pli_aine": ("Groin crease", "Depth of the furrow between the top of the thighs and the hollow of the perineum."),
     "socle.coussinet": ("Suprapubic fat pad (measurement)", "Thickness of fat between the pubic skin and the bone, compressed when the ruler is pushed down to the bone. Does not change the shape: only used for the “bone-pressed” measurement (about 1 to 2 cm in a slim person, more with excess weight)."),
     # ---------------------------------------------------------------- scrotum
     "scrotum.present": ("Show the scrotum", ""),

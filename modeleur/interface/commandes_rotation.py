@@ -26,9 +26,9 @@ class CommandesRotation(QWidget):
         self.setObjectName("commandes_rotation")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(
-            "QWidget#commandes_rotation { background: rgba(20, 22, 26, 170); border-radius: 6px; }"
+            "QWidget#commandes_rotation { background: #24272c; border-radius: 6px; }"
             "QLabel { color: #d8dce2; background: transparent; padding: 0 2px; }"
-            "QToolButton { color: #d8dce2; background: rgba(255,255,255,18); border: 1px solid #555a62;"
+            "QToolButton { color: #d8dce2; background: #33363b; border: 1px solid #555a62;"
             " border-radius: 4px; min-width: 24px; min-height: 22px; font-weight: bold; }"
             "QToolButton:hover { border-color: #9aa4b2; }")
         lay = QHBoxLayout(self)

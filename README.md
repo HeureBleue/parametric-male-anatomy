@@ -271,8 +271,12 @@ The keys stay in French whatever the interface language, so files are interchang
 **Favorites**: `favoris/` folder of the program. Each favorite is an ordinary settings file
 `fav_<name>_<date>.json` (it also opens with File › Open), plus its name, skin colour and a few
 measurements, and a thumbnail `fav_<name>_<date>.png`. Without a typed name, the favorite gets a
-random male first name, French or English (not already taken if possible). Renaming only changes
-the name in the JSON.
+random first name (not already taken if possible). Renaming only changes the name in the JSON.
+
+**First names**: they are listed in `prenoms.txt`, in the program folder, one per line (`#`
+starts a comment). Add or remove names freely: the file is read again at each draw, no restart
+needed. The 🎲 button in the “Add to favorites” and “Rename” boxes, and File › Another random
+first name (Ctrl+R), draw another one.
 
 **Model name**: never “untitled”. A new model (New, preset) gets a random first name, shown in the
 window title, offered when saving (`<name>.json`), for exports and as the favorite name. An opened
@@ -360,6 +364,7 @@ modeleur/
     fonctions.py         building blocks: C∞ transitions, angular bumps, superellipses, smooth max
     axe.py               longitudinal axis, flexions θ_p and θ_d, rotation-minimising frame
     verge.py             profiles, sections, glans, foreskin, base, details; sweep → mesh
+    pubis.py             front face of the base: mons pubis, perineum, thighs, groin creases
     scrotum.py           simulated sac: membrane, testicles, gravity, contacts (preconditioned
                          L-BFGS), Catmull-Clark subdivision, wrinkles; analytic shape
     veines.py            branching vein network (random tree), relief and visibility
@@ -470,9 +475,10 @@ are the planes normal to the axis: a plane is perpendicular to T, and its sectio
     level of the axis, as in the top view.
   - The exponent n(φ) moves smoothly from 2 (ventral side) to 2 + 2 × flattening (dorsal side).
     b and n are C∞ in φ: the outline is C².
-- **Between the planes.** h_d, h_v and w follow natural cubic splines (C²) through their values at
-  the three planes. Beyond them, the extension is affine (C², the second derivative being zero at
-  the ends).
+- **Between the planes.** h_d, h_v and w follow a monotone piecewise cubic Hermite interpolation
+  (PCHIP, C¹) through their values at the three planes: no overshoot between planes, and an
+  extremum falls exactly on its plane (the intermediate width is the width at the intermediate
+  plane, not a little further along the axis). Beyond them, the extension is affine (C¹).
 - **Corpus spongiosum.**
   - It is the disc of centre (0, −δ_s) and radius R_s.
   - Near the ventral midline, the outline follows the arc concentric with the corpus spongiosum
@@ -523,6 +529,15 @@ are the planes normal to the axis: a plane is perpendicular to T, and its sectio
   - Domed superellipse plate.
   - The junction with the shaft is a G2 fillet (quarter superellipse of exponent 3) of adjustable
     radius. The proximal plane is placed at the end of this fillet.
+  - The front face is a real pubic region (`geometrie/pubis.py`), a height field z = −h(x, y)
+    shared by the penis, the scrotum simulation and the single skin:
+    h = H_m·(1 − ψ(w)) (mons pubis, receding towards the edge) + g(ρ)·[p·s(t)·c(x) + groin crease].
+    The perineum recedes by p under the root (s(t) = t²(2 − t), t = descent towards the bottom of
+    the base), only between the thighs (c(x) = exp(−(x/e)⁴), e = half-gap of the thighs); the
+    thighs stay forward and frame the scrotum. g(ρ) keeps the wall flat where the fillet joins
+    it, and a saturated radius gives a zero radial slope at the rounded edge.
+  - The scrotum hangs under the root, against this wall (its centre follows the receding
+    perineum) instead of in front of a flat plate.
 - **Details.**
   - Ventral raphe.
   - Veins: branching network, see below.
@@ -750,7 +765,7 @@ most (0 = no V).
 ## Tests, performance and stability
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests            # 228 tests, about 16 min
+.venv\Scripts\python.exe -m pytest tests            # 236 tests, about 16 min
 .venv\Scripts\python.exe -m pytest tests\test_performance.py -s   # timing table
 ```
 

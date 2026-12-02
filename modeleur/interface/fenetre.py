@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QUndoCommand, QUndoStack
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHeaderView, QInputDialog, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHeaderView, QLabel, QMainWindow,
                                QMenu, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QToolBar,
                                QToolButton, QVBoxLayout,
                                QWidget)
@@ -41,6 +41,7 @@ from .commandes_rotation import CommandesRotation
 from .dialogues import DialogueImages, DialogueMaillage
 from .panneau_favoris import PanneauFavoris
 from .panneau_parametres import PanneauParametres
+from .widgets import demander_nom
 from . import apparence
 from .panneau_reglages import PanneauReglages
 from .panneau_rendu import IMAGES, PanneauRendu
@@ -283,6 +284,8 @@ class FenetrePrincipale(QMainWindow):
         self._remplir_prereglages()
         self._action(m, "Ajouter aux favoris…", self.ajouter_favori, "Ctrl+D",
                      "Enregistre le modèle actuel dans l'onglet Favoris")
+        self._action(m, "Autre prénom au hasard", self.changer_prenom, "Ctrl+R",
+                     "Donne au modèle un autre prénom, tiré dans prenoms.txt (à la racine du programme)")
         m.addSeparator()
         self._action(m, "Enregistrer", self.enregistrer, QKeySequence.Save)
         self._action(m, "Enregistrer sous…", self.enregistrer_sous, QKeySequence.SaveAs)
@@ -716,6 +719,12 @@ class FenetrePrincipale(QMainWindow):
     def nom(self, valeur):
         self._nom = valeur
 
+    def changer_prenom(self):
+        """Nouveau prénom tiré au hasard (modèle pas encore enregistré dans un fichier)."""
+        self.nom = FV.nom_aleatoire(self.dossier_favoris, sauf=self.nom)
+        self._titre()
+        self.statusBar().showMessage(tr("Nom du modèle : {nom}", nom=self.nom), 4000)
+
     def _titre(self):
         nom = self.chemin.name if self.chemin else self.nom
         self.setWindowTitle(f"{tr('Modeleur anatomique 3D')} {__version__} — {nom}{' *' if self.modifie else ''}")
@@ -792,8 +801,9 @@ class FenetrePrincipale(QMainWindow):
     def ajouter_favori(self, nom=None):
         if not isinstance(nom, str):
             defaut = self.nom
-            nom, ok = QInputDialog.getText(self, tr("Ajouter aux favoris"),
-                                           tr("Nom du favori (laisser vide : prénom tiré au hasard) :"), text=defaut)
+            nom, ok = demander_nom(self, tr("Ajouter aux favoris"),
+                                   tr("Nom du favori (laisser vide : prénom tiré au hasard) :"), defaut,
+                                   self.dossier_favoris)
             if not ok:
                 return None
         nom = nom.strip() or FV.nom_aleatoire(self.dossier_favoris)

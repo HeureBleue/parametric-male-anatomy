@@ -381,6 +381,17 @@ class Socle:
         1.2, 0.0, 4.0, 0.05, "cm", "Bombement du pubis",
         "Saillie du mont du pubis : la paroi recule en s'éloignant de la base de la verge.", cote="I-6")
     arrondi: float = reglage(1.0, 0.2, 3.0, 0.05, "cm", "Arrondi des bords", cote="I-7")
+    recul_perinee: float = reglage(
+        4.0, 0.0, 10.0, 0.1, "cm", "Recul du périnée",
+        "Sous la racine, la peau ne descend pas à la verticale : elle recule vers l'entrejambe. "
+        "Recul atteint au bas du socle ; le scrotum pend dans ce creux, sous la verge.", cote="I-9")
+    ecart_cuisses: float = reglage(
+        6.0, 2.0, 9.0, 0.1, "cm", "Demi-écart des cuisses",
+        "Demi-largeur de l'espace entre les cuisses : seul cet espace recule, les cuisses restent "
+        "en avant de part et d'autre du scrotum.", cote="I-10")
+    pli_aine: float = reglage(
+        0.5, 0.0, 2.0, 0.05, "cm", "Pli de l'aine",
+        "Profondeur du sillon entre le haut des cuisses et le creux du périnée.", cote="I-11")
     coussinet: float = reglage(
         1.5, 0.0, 8.0, 0.1, "cm", "Coussinet graisseux pubien (mesure)",
         "Épaisseur de graisse entre la peau du pubis et l'os, écrasée quand on enfonce la règle "

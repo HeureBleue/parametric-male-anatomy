@@ -111,23 +111,28 @@ def _raphe(X, sc, ay):
 
 
 def _centre(sc, infos_verge, ay, az):
+    """Centre du sac : sous la racine, adossé à la paroi (qui recule vers le périnée)."""
     r_base = infos_verge.get("rayon_base_ventral", 1.8)
-    return np.array([0.0, -(r_base + 0.7 * ay + sc.abaissement), 0.55 * az + sc.avancee])
+    y = -(r_base + 0.7 * ay + sc.abaissement)
+    paroi = Paroi(infos_verge)
+    z0 = float(paroi.z(np.array([0.0]), np.array([y]))[0]) if paroi.presente else 0.0
+    return np.array([0.0, y, z0 + 0.55 * az + sc.avancee])
 
 
 # =========================================================================== paroi pubienne
 class Paroi:
     """Face avant du socle, z = z_p(x, y) (coordonnées du monde), et sa dérivée.
 
-    Reprend la construction de verge._prefixe : la paroi recule de 0 (au bord du raccord,
-    rayon r_in) à −H_m (vers le bord du socle), selon la transition C∞ ψ.
+    Même champ de hauteur que verge._prefixe (pubis.recul) : mont du pubis, périnée qui
+    recule sous la racine, cuisses, plis de l'aine.
     """
 
     def __init__(self, infos):
         s = infos.get("socle")
         self.presente = s is not None
         if self.presente:
-            self.phi, self.r_in, self.R_w, self.e, self.H_m = s
+            self.phi, self.r_in, self.R_w, self.e, self.H_m = s[:5]
+            self.relief = tuple(s[5]) if len(s) > 5 else (0.0, 4.0, 0.0, 8.0)
 
     def bornes(self, x, y):
         """Rayons r_in et R − e de la paroi dans la direction de (x, y)."""
@@ -139,28 +144,12 @@ class Paroi:
         if not self.presente:
             z = np.full(np.shape(x), -1e3)
             return (z, np.zeros_like(z), np.zeros_like(z)) if derivee else z
-        r = np.hypot(x, y)
+        from .pubis import recul, recul_et_pente
         r_in, R = bornes if bornes is not None else self.bornes(x, y)
-        L = np.maximum(R - r_in, 1e-6)
-        w = np.clip((R - r) / L, 0.0, 1.0)
-        z = -self.H_m * (1.0 - F.transition(w))
         if not derivee:
-            return z
-        # dz/dr = H_m ψ'(w) dw/dr, dw/dr = −1/L (r_in et R pris constants localement)
-        dz_dr = -self.H_m * _derivee_transition(w) / L
-        rs = np.maximum(r, 1e-9)
-        return z, dz_dr * x / rs, dz_dr * y / rs
-
-
-def _derivee_transition(x):
-    x = np.clip(np.asarray(x, dtype=float), 0.0, 1.0)
-    out = np.zeros_like(x)
-    m = (x > 1e-4) & (x < 1 - 1e-4)
-    xm = x[m]
-    with np.errstate(under="ignore", over="ignore"):
-        fa, fb = np.exp(-1.0 / xm), np.exp(-1.0 / (1.0 - xm))
-        out[m] = (fa / xm**2 * fb + fa * fb / (1.0 - xm) ** 2) / (fa + fb) ** 2
-    return out
+            return -recul(x, y, r_in, R, self.H_m, self.relief)
+        h, hx, hy = recul_et_pente(x, y, r_in, R, self.H_m, self.relief)
+        return -h, -hx, -hy
 
 
 # =========================================================================== topologie
@@ -621,7 +610,7 @@ def _infos_arrondies(infos):
     if so is not None:
         # paroi : un seul rayon de départ (moyen, au millimètre) suffit sous la verge
         r_in = np.full(len(so[0]), round(float(np.mean(so[1])), 1))
-        out["socle"] = (so[0], r_in, q(so[2]), float(so[3]), float(so[4]))
+        out["socle"] = (so[0], r_in, q(so[2]), float(so[3]), float(so[4])) + tuple(so[5:6])
     return out
 
 
@@ -634,7 +623,7 @@ def _cle(p, infos_verge):
     centre = _centre(sc, infos_verge, ay, az)
     P, r = spheres_proches(sc, infos_verge, centre)
     so = infos_verge.get("socle")
-    paroi = None if so is None else (so[1].tobytes(), so[2].tobytes(), so[3], so[4])
+    paroi = None if so is None else (so[1].tobytes(), so[2].tobytes(), so[3], so[4], tuple(so[5]) if len(so) > 5 else ())
     return (astuple(sc), int(p.maillage.resolution_scrotum), infos_verge.get("rayon_base_ventral", 1.8),
             paroi, P.tobytes(), r.tobytes())
 
