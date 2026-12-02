@@ -411,6 +411,54 @@ def test_verrous_et_defauts_du_modele(fenetre):
     f.nouveau()
 
 
+def test_rotation_axes_verrouillables(fenetre):
+    """Glisser-gauche dans la vue : platine par défaut (horizon droit), axes bloqués depuis le
+    panneau du coin (Z seul : rotation dans le plan Oxy), choix enregistré, ⟲ redresse."""
+    from PySide6.QtCore import QSettings
+    from modeleur.rendu.navigation import repere_camera
+    f, app, d = fenetre
+    attendre(app, f)
+    c = f.commandes_rotation
+    assert c.parent() is f.vue3d and c.isVisible() and c.libres() == (True, True, False)
+    iren = f.vue3d.iren.interactor
+    cam = f.vue3d.camera
+
+    def glisser(dx, dy):
+        iren.SetEventInformation(200, 200, 0, 0)
+        iren.InvokeEvent("LeftButtonPressEvent")
+        for k in range(1, 6):
+            iren.SetEventInformation(200 + dx * k // 5, 200 + dy * k // 5, 0, 0)
+            iren.InvokeEvent("MouseMoveEvent")
+        iren.InvokeEvent("LeftButtonReleaseEvent")
+
+    p0 = np.array(cam.position)
+    glisser(150, 400)
+    p1 = np.array(cam.position)
+    assert not np.allclose(p0, p1)
+    v, droite, haut = repere_camera(cam.position, cam.focal_point, cam.up)
+    assert abs(droite[1]) < 1e-6 and haut[1] > 0          # horizon droit, pas à l'envers
+    # seulement Z : la caméra tourne autour de l'axe Z passant par le point visé
+    c.boutons["x"].click()
+    c.boutons["y"].click()
+    c.boutons["z"].click()
+    assert c.libres() == (False, False, True) and f.navigation.libres == [False, False, True]
+    assert QSettings(str(d / "config.ini"), QSettings.IniFormat).value("interface/rotation_libres") == "001"
+    fz = np.array(cam.focal_point)
+    avant = np.array(cam.position) - fz
+    glisser(120, -60)
+    apres = np.array(cam.position) - fz
+    assert apres[2] == pytest.approx(avant[2], abs=1e-6) and not np.allclose(avant, apres)
+    c.redresser.click()
+    assert abs(repere_camera(cam.position, cam.focal_point, cam.up)[1][1]) < 1e-6
+    # tout bloqué : le glisser-gauche ne tourne plus
+    c.boutons["z"].click()
+    p = np.array(cam.position)
+    glisser(100, 100)
+    assert np.allclose(np.array(cam.position), p)
+    c.definir((True, True, False))
+    f.navigation.libres = [True, True, False]
+
+
 def test_aucun_texte_sans_traduction(fenetre):
     """Après tous les essais de l'interface (et l'ouverture des boîtes d'export), aucun texte
     n'a été demandé à `tr()` sans traduction anglaise."""

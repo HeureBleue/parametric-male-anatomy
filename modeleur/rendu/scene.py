@@ -159,6 +159,7 @@ class Scene:
         self._ref_fond = False
         self._camera_initialisee = False
         self._ssao_actif = False
+        self._ssao_suspendu = False
         self._anat: dict[str, object] = {}     # acteurs des organes internes et des faces de coupe
         self.appliquer_eclairage(rendre=False)
 
@@ -673,6 +674,30 @@ class Scene:
                 self._ssao_actif = e.occlusion
             except Exception:
                 e.occlusion = self._ssao_actif
+
+    def alleger_rendu(self):
+        """Pendant une rotation à la souris : l'occlusion ambiante (coûteuse) est suspendue."""
+        if self._ssao_actif and not self._ssao_suspendu:
+            try:
+                self.pl.disable_ssao()
+                self._ssao_suspendu = True
+            except Exception:
+                pass
+
+    def retablir_rendu(self):
+        if self._ssao_suspendu:
+            self._ssao_suspendu = False
+            try:
+                self.pl.enable_ssao(radius=1.5, bias=0.02, kernel_size=128)
+            except Exception:
+                self._ssao_actif = False
+
+    def redresser(self):
+        """Horizon droit : la verticale Y du monde en haut de l'écran."""
+        from .navigation import redresser
+        cam = self.pl.camera
+        cam.up = tuple(redresser(cam.position, cam.focal_point, cam.up))
+        self.pl.render()
 
     # ------------------------------------------------------------------ référence
     def appliquer_reference(self, **changes):

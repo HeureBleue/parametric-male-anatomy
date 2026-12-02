@@ -35,7 +35,9 @@ from ..geometrie import construire_modele
 from ..geometrie.maillage import bilan_qualite
 from ..i18n import langue, tr
 from ..parametres import GROUPES, Parametres, definition, titre_groupe
+from ..rendu.navigation import StyleRotation
 from ..rendu.scene import Scene
+from .commandes_rotation import CommandesRotation
 from .dialogues import DialogueImages, DialogueMaillage
 from .panneau_favoris import PanneauFavoris
 from .panneau_parametres import PanneauParametres
@@ -117,6 +119,7 @@ class FenetrePrincipale(QMainWindow):
         self.vue3d = QtInteractor(self, multi_samples=8, auto_update=False)
         self.setCentralWidget(self.vue3d)
         self.scene = Scene(self.vue3d)
+        self._installer_navigation()
         self.pile = QUndoStack(self)
         self.pile.cleanChanged.connect(lambda propre: self._marquer(not propre))
 
@@ -156,6 +159,23 @@ class FenetrePrincipale(QMainWindow):
         self._reconstruire(recentrer=True)
 
     # ------------------------------------------------------------------ construction de l'interface
+    def _installer_navigation(self):
+        """Rotation au glisser-gauche avec axes verrouillables (coin supérieur gauche de la vue)."""
+        brut = str(self.reglages.value("interface/rotation_libres", "110"))
+        libres = tuple(c == "1" for c in (brut + "110")[:3]) if set(brut) <= {"0", "1"} else (True, True, False)
+        self.navigation = StyleRotation(self.vue3d, debut=self.scene.alleger_rendu, fin=self.scene.retablir_rendu)
+        self.navigation.libres = list(libres)
+        self.navigation.installer()
+        self.commandes_rotation = CommandesRotation(self.vue3d, libres)
+        self.commandes_rotation.libresChanges.connect(self._sur_axes_rotation)
+        self.commandes_rotation.redresserDemande.connect(self.scene.redresser)
+
+    def _sur_axes_rotation(self, libres):
+        self.navigation.libres = list(libres)
+        self.reglages.setValue("interface/rotation_libres", "".join("1" if v else "0" for v in libres))
+        if libres == (True, True, False):         # retour à la platine : horizon remis droit
+            self.scene.redresser()
+
     def _construire_docks(self):
         self.panneau = PanneauParametres()
         self.panneau.valeurModifiee.connect(self._sur_valeur)

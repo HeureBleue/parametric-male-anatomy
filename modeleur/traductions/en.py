@@ -555,4 +555,19 @@ TEXTES = {
     "Défaut de ce modèle : {v} (origine : {o})": "This model's default: {v} (original: {o})",
     "« {titre} » : valeurs actuelles retenues comme défaut de ce modèle":
         "“{titre}”: current values kept as this model's default",
+
+    # rotation de la vue
+    "Redresser la vue : verticale du modèle en haut de l'écran": "Level the view: the model's vertical axis points up on screen",
+    "Axes autour desquels le glisser-gauche fait tourner la vue (axes du monde).\n"
+    "X et Y : platine, l'horizon reste droit et le modèle ne passe jamais à l'envers.\n"
+    "X, Y et Z : rotation libre.\n"
+    "Un seul axe : rotation dans le plan perpendiculaire (Z seul : plan Oxy).\n"
+    "Maj + glisser : déplacer ; molette : zoomer.":
+        "Axes around which left-dragging rotates the view (world axes).\n"
+        "X and Y: turntable, the horizon stays level and the model never turns upside down.\n"
+        "X, Y and Z: free rotation.\n"
+        "A single axis: rotation in the perpendicular plane (Z only: the Oxy plane).\n"
+        "Shift + drag: pan; wheel: zoom.",
+    "Rotation autour de {axe} permise (cliquer pour la bloquer)": "Rotation around {axe} allowed (click to lock it)",
+    "Rotation autour de {axe} bloquée (cliquer pour la permettre)": "Rotation around {axe} locked (click to allow it)",
 }
