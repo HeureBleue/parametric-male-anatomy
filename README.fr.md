@@ -283,7 +283,7 @@ couleur de peau et quelques mesures, et une vignette `fav_<nom>_<date>.png`. San
 favori reçoit un prénom tiré au hasard (pas déjà pris si possible). Renommer ne change que le
 nom dans le JSON.
 
-**Prénoms** : ils sont listés dans `prenoms.txt`, à la racine du programme, un par ligne (`#`
+**Prénoms** : ils sont listés dans `donnees/prenoms.txt`, un par ligne (`#`
 commence un commentaire). On peut en ajouter ou en retirer à volonté : le fichier est relu à
 chaque tirage, sans relancer. Le bouton 🎲 des boîtes « Ajouter aux favoris » et « Renommer », et
 Fichier › Autre prénom au hasard (Ctrl+R), en tirent un autre.
@@ -393,6 +393,7 @@ modeleur/
                          éclairage, extras (isolignes, silhouette, règles…), image de référence
   rendu/peau.py          couleurs de peau procédurales et éclairage de peau (GLSL injecté)
   rendu/objets.py        maillages et placement des objets de comparaison
+  donnees.py             accès aux fichiers de données de donnees/
   comparaison.py         objets et repères de taille, rapports (sans Qt ni VTK)
   fichiers/              importation / exportation : JSON, OBJ, STL, PNG et cartes ; favoris
   interface/             interface PySide6 : fenêtre, panneaux générés depuis les métadonnées,
@@ -401,6 +402,10 @@ modeleur/
                          texte (apparence.py), dialogues, annulation
 tests/                   tests géométriques, de performance et d'interface (pytest)
 prereglages/             jeux de paramètres JSON
+donnees/                 données modifiables, hors du code :
+  prenoms.txt            prénoms tirés au hasard (un par ligne)
+  materiaux.json         préréglages de matériau (couleurs de peau, argile, plâtre…)
+  comparaison.json       objets de comparaison et repères de taille
 ```
 
 ### Utiliser le moteur dans un script
@@ -431,6 +436,14 @@ Ajouter aussi son libellé et son aide en anglais dans `traductions/reglages_en.
 **Ajouter un texte à l'interface.** L'écrire en français dans `tr("…")` (champs variables entre
 accolades : `tr("Ouvrir {nom}", nom=…)`) et ajouter sa traduction dans `traductions/en.py`. Les
 tests signalent tout texte passé à `tr()` sans traduction anglaise.
+
+**Ajouter des données (sans code).** Les listes et préréglages vivent dans `donnees/`, pas dans le
+code : prénoms (`prenoms.txt`), préréglages de matériau (`materiaux.json`, chaque entrée part
+d'une `base`), objets de comparaison et repères de taille (`comparaison.json` ; la `forme` d'un
+objet choisit un des maillages de `rendu/objets.py`). Les clés commençant par `_` sont des
+commentaires. `tests/test_donnees.py` vérifie ces fichiers (champs connus, couleurs valides,
+formes existantes). Un nouveau texte s'affiche en français tant qu'il n'a pas de traduction dans
+`traductions/en.py`.
 
 ## Construction géométrique (les maths)
 
@@ -783,7 +796,7 @@ le prépuce est rétracté. Les pans convergent toujours en V vers le frein, sur
 ## Tests, performances et stabilité
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests            # 236 tests, environ 16 min
+.venv\Scripts\python.exe -m pytest tests            # 240 tests, environ 16 min
 .venv\Scripts\python.exe -m pytest tests\test_performance.py -s   # tableau des temps
 ```
 

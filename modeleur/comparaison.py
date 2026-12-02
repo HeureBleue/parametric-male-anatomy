@@ -1,6 +1,6 @@
 """Objets et repères de taille : rapports entre le modèle et des choses familières.
 
-Les dimensions sont des valeurs courantes (formats normalisés, moyennes d'adultes arrondies) :
+Les objets et les repères sont dans donnees/comparaison.json. Les dimensions sont des valeurs courantes (formats normalisés, moyennes d'adultes arrondies) :
 elles donnent un ordre de grandeur, pas une mesure anthropométrique précise. Aucune dépendance
 graphique : la forme 3D des objets est dans `rendu/objets.py`.
 """
@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+
+from .donnees import lire_json
 
 # grandeurs comparées et mesure du modèle correspondante
 GRANDEURS = {
@@ -42,22 +44,11 @@ class Objet:
         return g
 
 
-def _tour(d):
-    return round(math.pi * d, 1)
+def _charger_objets() -> dict[str, Objet]:
+    return {cle: Objet(**o) for cle, o in lire_json("comparaison.json").get("objets", {}).items()}
 
 
-OBJETS: dict[str, Objet] = {
-    "canette": Objet("Canette de soda 33 cl", "canette", 11.5, 6.6, 6.6, "#c8102e", _tour(6.6), 330),
-    "bouteille": Objet("Bouteille d'eau 50 cl", "bouteille", 21.0, 6.5, 6.5, "#9fd3ef", _tour(6.5), 500, 0.55),
-    "a4": Objet("Feuille A4 graduée", "feuille", 29.7, 21.0, 0.05, "#f4f4f0"),
-    "carte": Objet("Carte bancaire", "plaque", 8.56, 5.4, 0.08, "#1f4e8c"),
-    "smartphone": Objet("Smartphone", "plaque", 14.7, 7.15, 0.8, "#202226"),
-    "stylo": Objet("Stylo à bille", "stylo", 14.9, 0.8, 0.8, "#f2f2f2"),
-    "banane": Objet("Banane", "banane", 19.0, 3.6, 3.6, "#f1cf3b", 11.5),
-    "balle": Objet("Balle de tennis", "sphere", 6.7, 6.7, 6.7, "#d7e33b", _tour(6.7), 157),
-    "oeuf": Objet("Œuf de poule", "oeuf", 5.7, 4.4, 4.4, "#efe0c4", _tour(4.4), 58),
-    "piece": Objet("Pièce de 1 €", "piece", 2.33, 2.33, 0.23, "#c9a227"),
-}
+OBJETS: dict[str, Objet] = _charger_objets()   # donnees/comparaison.json
 
 
 @dataclass(frozen=True)
@@ -67,29 +58,7 @@ class Repere:
     valeur: float
 
 
-REPERES = [
-    Repere("Main adulte (poignet → bout du majeur)", "longueur", 18.5),
-    Repere("Avant-bras (coude → poignet)", "longueur", 26.0),
-    Repere("Empan (pouce → auriculaire écartés)", "longueur", 21.0),
-    Repere("Pied adulte", "longueur", 26.0),
-    Repere("Majeur", "longueur", 8.0),
-    Repere("Pouce", "longueur", 6.0),
-    Repere("Feuille A4 (grand côté)", "longueur", 29.7),
-    Repere("Smartphone (hauteur)", "longueur", 14.7),
-    Repere("Canette 33 cl (hauteur)", "longueur", 11.5),
-    Repere("Carte bancaire (longueur)", "longueur", 8.56),
-    Repere("Tour de poignet adulte", "circonference", 17.0),
-    Repere("Tour d'une canette 33 cl", "circonference", _tour(6.6)),
-    Repere("Tour d'une balle de tennis", "circonference", _tour(6.7)),
-    Repere("Tour de pouce adulte", "circonference", 7.0),
-    Repere("Largeur de paume adulte", "largeur", 8.5),
-    Repere("Diamètre d'une canette", "largeur", 6.6),
-    Repere("Largeur d'un pouce", "largeur", 2.2),
-    Repere("Canette 33 cl", "volume", 330.0),
-    Repere("Bouteille d'eau 50 cl", "volume", 500.0),
-    Repere("Balle de tennis", "volume", 157.0),
-    Repere("Œuf de poule", "volume", 58.0),
-]
+REPERES = [Repere(**r) for r in lire_json("comparaison.json").get("reperes", [])]   # donnees/comparaison.json
 
 
 def valeurs_modele(mesures: dict) -> dict[str, float]:

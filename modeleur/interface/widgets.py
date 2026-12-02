@@ -253,7 +253,7 @@ def icone_epingle(couleur="#9aa4b2") -> QIcon:
 
 
 def demander_nom(parent, titre, invite, texte, dossier_favoris):
-    """Boîte « nom » avec un bouton 🎲 qui tire un autre prénom dans prenoms.txt.
+    """Boîte « nom » avec un bouton 🎲 qui tire un autre prénom dans donnees/prenoms.txt.
     Renvoie (nom, ok) comme QInputDialog.getText."""
     from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLineEdit, QToolButton, QVBoxLayout
     from ..fichiers import favoris as FV
@@ -267,7 +267,7 @@ def demander_nom(parent, titre, invite, texte, dossier_favoris):
     de = QToolButton()
     de.setObjectName("prenom_au_hasard")
     de.setText("🎲")
-    de.setToolTip(tr("Autre prénom au hasard (liste : prenoms.txt, à la racine du programme)"))
+    de.setToolTip(tr("Autre prénom au hasard (liste : donnees/prenoms.txt)"))
     de.clicked.connect(lambda: champ.setText(FV.nom_aleatoire(dossier_favoris, sauf=champ.text().strip())))
     ligne.addWidget(champ, 1)
     ligne.addWidget(de)

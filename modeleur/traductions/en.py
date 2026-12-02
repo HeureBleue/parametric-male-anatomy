@@ -18,10 +18,10 @@ TEXTES = {
     "(aucun)": "(none)",
     "Ajouter aux favoris…": "Add to favorites…",
     "Autre prénom au hasard": "Another random first name",
-    "Donne au modèle un autre prénom, tiré dans prenoms.txt (à la racine du programme)":
-        "Gives the model another first name, drawn from prenoms.txt (in the program folder)",
-    "Autre prénom au hasard (liste : prenoms.txt, à la racine du programme)":
-        "Another random first name (list: prenoms.txt, in the program folder)",
+    "Donne au modèle un autre prénom, tiré dans donnees/prenoms.txt":
+        "Gives the model another first name, drawn from donnees/prenoms.txt",
+    "Autre prénom au hasard (liste : donnees/prenoms.txt)":
+        "Another random first name (list: donnees/prenoms.txt)",
     "Nom du modèle : {nom}": "Model name: {nom}",
     "Ajouter aux favoris": "Add to favorites",
     "Enregistre le modèle actuel dans l'onglet Favoris": "Saves the current model in the Favorites tab",

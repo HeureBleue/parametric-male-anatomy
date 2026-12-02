@@ -139,9 +139,23 @@ def test_endurance_memoire(fenetre):
     from tests.test_performance import memoire_processus_mo
     f, app, _ = fenetre
     rng = random.Random(9)
-    for _ in range(20):
-        f._sur_valeur("axe", "longueur_proximale", rng.uniform(3, 8))
-        attendre(app, f)
+
+    def glisser(n):
+        # comme un utilisateur qui fait glisser les curseurs : aperçus allégés, puis une
+        # reconstruction complète à chaque relâchement (tous les 25 tours)
+        try:
+            for i in range(n):
+                if i % 25 == 0:
+                    f._sur_glissement(False)
+                    f._sur_valeur("maillage", "resolution_angulaire", rng.choice([64, 96, 128]))
+                    attendre(app, f)
+                    f._sur_glissement(True)
+                f._sur_valeur("axe", "flexion_proximale", rng.uniform(-60, 40))
+                f._sur_valeur("prepuce", "couverture", rng.uniform(0, 1))
+                attendre(app, f)
+        finally:
+            f._sur_glissement(False)
+            attendre(app, f)
 
     def sans_caches():
         # les caches de calcul sont bornés par construction (120 + 60 Mo) : on mesure les fuites
@@ -151,22 +165,11 @@ def test_endurance_memoire(fenetre):
         scrotum._CACHE.clear()
         gc.collect()
         return memoire_processus_mo()
+    # mise en route (tas, VTK, Numba) : sa taille varie d'une exécution à l'autre, ce n'est pas
+    # une fuite ; on mesure ensuite la pente
+    glisser(100)
     avant = sans_caches()
-    # comme un utilisateur qui fait glisser les curseurs : aperçus allégés, puis une
-    # reconstruction complète à chaque relâchement (tous les 25 tours)
-    try:
-        for i in range(300):
-            if i % 25 == 0:
-                f._sur_glissement(False)
-                f._sur_valeur("maillage", "resolution_angulaire", rng.choice([64, 96, 128]))
-                attendre(app, f)
-                f._sur_glissement(True)
-            f._sur_valeur("axe", "flexion_proximale", rng.uniform(-60, 40))
-            f._sur_valeur("prepuce", "couverture", rng.uniform(0, 1))
-            attendre(app, f)
-    finally:
-        f._sur_glissement(False)
-        attendre(app, f)
+    glisser(300)
     apres = sans_caches()
     print(f"\nInterface : mémoire {avant:.0f} -> {apres:.0f} Mo après 300 modifications")
     assert apres - avant < 150

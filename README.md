@@ -273,7 +273,7 @@ The keys stay in French whatever the interface language, so files are interchang
 measurements, and a thumbnail `fav_<name>_<date>.png`. Without a typed name, the favorite gets a
 random first name (not already taken if possible). Renaming only changes the name in the JSON.
 
-**First names**: they are listed in `prenoms.txt`, in the program folder, one per line (`#`
+**First names**: they are listed in `donnees/prenoms.txt`, one per line (`#`
 starts a comment). Add or remove names freely: the file is read again at each draw, no restart
 needed. The 🎲 button in the “Add to favorites” and “Rename” boxes, and File › Another random
 first name (Ctrl+R), draw another one.
@@ -380,6 +380,7 @@ modeleur/
                          lighting, extras (isolines, silhouette, rulers…), reference image
   rendu/peau.py          procedural skin colours and skin lighting (injected GLSL)
   rendu/objets.py        meshes and placement of the comparison objects
+  donnees.py             access to the data files of donnees/
   comparaison.py         comparison objects and size references, ratios (no Qt / VTK)
   fichiers/              import / export: JSON, OBJ, STL, PNG and maps; favorites
   interface/             PySide6 interface: window, panels generated from the metadata,
@@ -388,6 +389,10 @@ modeleur/
                          size (apparence.py), dialogs, undo
 tests/                   geometric, performance and interface tests (pytest)
 prereglages/             JSON setting presets
+donnees/                 editable data, kept out of the code:
+  prenoms.txt            random first names (one per line)
+  materiaux.json         material presets (skin colours, clay, plaster…)
+  comparaison.json       comparison objects and size references
 ```
 
 The code (identifiers, comments) is written in French.
@@ -420,6 +425,13 @@ and robustness tests take it into account automatically. Also add its English la
 **Adding an interface text.** Write it in French inside `tr("…")` (variable fields in braces:
 `tr("Ouvrir {nom}", nom=…)`) and add its translation to `traductions/en.py`. The tests report any
 text passed to `tr()` without an English translation.
+
+**Adding data (no code).** Lists and presets live in `donnees/`, not in the code: first names
+(`prenoms.txt`), material presets (`materiaux.json`, each entry starting from a `base`), comparison
+objects and size references (`comparaison.json`; an object's `forme` picks one of the meshes of
+`rendu/objets.py`). Keys starting with `_` are comments. `tests/test_donnees.py` checks these files
+(known fields, valid colours, existing shapes). New texts show in French until they get a
+translation in `traductions/en.py`.
 
 ## Geometric construction (the maths)
 
@@ -765,7 +777,7 @@ most (0 = no V).
 ## Tests, performance and stability
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests            # 236 tests, about 16 min
+.venv\Scripts\python.exe -m pytest tests            # 240 tests, about 16 min
 .venv\Scripts\python.exe -m pytest tests\test_performance.py -s   # timing table
 ```
 

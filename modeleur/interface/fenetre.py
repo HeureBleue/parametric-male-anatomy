@@ -285,7 +285,7 @@ class FenetrePrincipale(QMainWindow):
         self._action(m, "Ajouter aux favoris…", self.ajouter_favori, "Ctrl+D",
                      "Enregistre le modèle actuel dans l'onglet Favoris")
         self._action(m, "Autre prénom au hasard", self.changer_prenom, "Ctrl+R",
-                     "Donne au modèle un autre prénom, tiré dans prenoms.txt (à la racine du programme)")
+                     "Donne au modèle un autre prénom, tiré dans donnees/prenoms.txt")
         m.addSeparator()
         self._action(m, "Enregistrer", self.enregistrer, QKeySequence.Save)
         self._action(m, "Enregistrer sous…", self.enregistrer_sous, QKeySequence.SaveAs)

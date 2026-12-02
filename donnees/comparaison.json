@@ -1,0 +1,206 @@
+{
+  "_aide": [
+    "Objets posés à côté du modèle et repères de taille du panneau Comparaison.",
+    "Dimensions en cm, volume en ml. « forme » choisit le maillage parmi : canette, bouteille, feuille, plaque, stylo, banane, sphere, oeuf, piece (rendu/objets.py).",
+    "« grandeur » d'un repère : longueur, circonference, largeur ou volume."
+  ],
+  "objets": {
+    "canette": {
+      "nom": "Canette de soda 33 cl",
+      "forme": "canette",
+      "longueur": 11.5,
+      "largeur": 6.6,
+      "epaisseur": 6.6,
+      "couleur": "#c8102e",
+      "circonference": 20.7,
+      "volume": 330
+    },
+    "bouteille": {
+      "nom": "Bouteille d'eau 50 cl",
+      "forme": "bouteille",
+      "longueur": 21.0,
+      "largeur": 6.5,
+      "epaisseur": 6.5,
+      "couleur": "#9fd3ef",
+      "circonference": 20.4,
+      "volume": 500,
+      "opacite": 0.55
+    },
+    "a4": {
+      "nom": "Feuille A4 graduée",
+      "forme": "feuille",
+      "longueur": 29.7,
+      "largeur": 21.0,
+      "epaisseur": 0.05,
+      "couleur": "#f4f4f0"
+    },
+    "carte": {
+      "nom": "Carte bancaire",
+      "forme": "plaque",
+      "longueur": 8.56,
+      "largeur": 5.4,
+      "epaisseur": 0.08,
+      "couleur": "#1f4e8c"
+    },
+    "smartphone": {
+      "nom": "Smartphone",
+      "forme": "plaque",
+      "longueur": 14.7,
+      "largeur": 7.15,
+      "epaisseur": 0.8,
+      "couleur": "#202226"
+    },
+    "stylo": {
+      "nom": "Stylo à bille",
+      "forme": "stylo",
+      "longueur": 14.9,
+      "largeur": 0.8,
+      "epaisseur": 0.8,
+      "couleur": "#f2f2f2"
+    },
+    "banane": {
+      "nom": "Banane",
+      "forme": "banane",
+      "longueur": 19.0,
+      "largeur": 3.6,
+      "epaisseur": 3.6,
+      "couleur": "#f1cf3b",
+      "circonference": 11.5
+    },
+    "balle": {
+      "nom": "Balle de tennis",
+      "forme": "sphere",
+      "longueur": 6.7,
+      "largeur": 6.7,
+      "epaisseur": 6.7,
+      "couleur": "#d7e33b",
+      "circonference": 21.0,
+      "volume": 157
+    },
+    "oeuf": {
+      "nom": "Œuf de poule",
+      "forme": "oeuf",
+      "longueur": 5.7,
+      "largeur": 4.4,
+      "epaisseur": 4.4,
+      "couleur": "#efe0c4",
+      "circonference": 13.8,
+      "volume": 58
+    },
+    "piece": {
+      "nom": "Pièce de 1 €",
+      "forme": "piece",
+      "longueur": 2.33,
+      "largeur": 2.33,
+      "epaisseur": 0.23,
+      "couleur": "#c9a227"
+    }
+  },
+  "reperes": [
+    {
+      "nom": "Main adulte (poignet → bout du majeur)",
+      "grandeur": "longueur",
+      "valeur": 18.5
+    },
+    {
+      "nom": "Avant-bras (coude → poignet)",
+      "grandeur": "longueur",
+      "valeur": 26.0
+    },
+    {
+      "nom": "Empan (pouce → auriculaire écartés)",
+      "grandeur": "longueur",
+      "valeur": 21.0
+    },
+    {
+      "nom": "Pied adulte",
+      "grandeur": "longueur",
+      "valeur": 26.0
+    },
+    {
+      "nom": "Majeur",
+      "grandeur": "longueur",
+      "valeur": 8.0
+    },
+    {
+      "nom": "Pouce",
+      "grandeur": "longueur",
+      "valeur": 6.0
+    },
+    {
+      "nom": "Feuille A4 (grand côté)",
+      "grandeur": "longueur",
+      "valeur": 29.7
+    },
+    {
+      "nom": "Smartphone (hauteur)",
+      "grandeur": "longueur",
+      "valeur": 14.7
+    },
+    {
+      "nom": "Canette 33 cl (hauteur)",
+      "grandeur": "longueur",
+      "valeur": 11.5
+    },
+    {
+      "nom": "Carte bancaire (longueur)",
+      "grandeur": "longueur",
+      "valeur": 8.56
+    },
+    {
+      "nom": "Tour de poignet adulte",
+      "grandeur": "circonference",
+      "valeur": 17.0
+    },
+    {
+      "nom": "Tour d'une canette 33 cl",
+      "grandeur": "circonference",
+      "valeur": 20.7
+    },
+    {
+      "nom": "Tour d'une balle de tennis",
+      "grandeur": "circonference",
+      "valeur": 21.0
+    },
+    {
+      "nom": "Tour de pouce adulte",
+      "grandeur": "circonference",
+      "valeur": 7.0
+    },
+    {
+      "nom": "Largeur de paume adulte",
+      "grandeur": "largeur",
+      "valeur": 8.5
+    },
+    {
+      "nom": "Diamètre d'une canette",
+      "grandeur": "largeur",
+      "valeur": 6.6
+    },
+    {
+      "nom": "Largeur d'un pouce",
+      "grandeur": "largeur",
+      "valeur": 2.2
+    },
+    {
+      "nom": "Canette 33 cl",
+      "grandeur": "volume",
+      "valeur": 330.0
+    },
+    {
+      "nom": "Bouteille d'eau 50 cl",
+      "grandeur": "volume",
+      "valeur": 500.0
+    },
+    {
+      "nom": "Balle de tennis",
+      "grandeur": "volume",
+      "valeur": 157.0
+    },
+    {
+      "nom": "Œuf de poule",
+      "grandeur": "volume",
+      "valeur": 58.0
+    }
+  ]
+}

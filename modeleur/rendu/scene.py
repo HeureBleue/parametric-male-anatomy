@@ -86,27 +86,21 @@ class Materiau:
     occlusion: float = 0.6                # creux, plis et sillons assombris
 
 
-_PEAU = dict(rendu_peau=True, pbr=False, variation=0.5, teinte_veines=0.5, diffusion=0.6, veloute=0.3,
-             micro_relief=0.5, ambiante=0.12, diffuse=0.9, humidite=0.6, occlusion=0.6)
-_NEUTRE = dict(rendu_peau=False, pbr=False, variation=0.0, teinte_veines=0.0, humidite=0.0, occlusion=0.0)
-MATERIAUX = {
-    "Peau claire": dict(peau="#dbb6a7", gland="#bb8590", scrotum="#b48a80", speculaire=0.35, brillance=24,
-                        **_PEAU),
-    "Peau intermédiaire": dict(peau="#bf9582", gland="#a17478", scrotum="#996f64", speculaire=0.32,
-                               brillance=22, **_PEAU),
-    "Peau mate": dict(peau="#9c7460", gland="#886166", scrotum="#79584d", speculaire=0.3, brillance=20,
-                      **_PEAU),
-    "Peau foncée": dict(peau="#64483b", gland="#63444a", scrotum="#503a33", speculaire=0.36, brillance=22,
-                        **_PEAU),
-    "Argile (sculpture)": dict(peau="#b5715a", gland="#b5715a", scrotum="#b5715a", speculaire=0.05,
-                               brillance=5, **_NEUTRE),
-    "Plâtre (référence)": dict(peau="#eeeeea", gland="#eeeeea", scrotum="#eeeeea", speculaire=0.0,
-                               brillance=1, **_NEUTRE),
-    "Gris neutre": dict(peau="#b0b0b0", gland="#b0b0b0", scrotum="#b0b0b0", speculaire=0.15, brillance=10,
-                        **_NEUTRE),
-    "Peau PBR": dict(peau="#e3b49c", gland="#d98f8a", scrotum="#c98f7c", pbr=True, metal=0.0, rugosite=0.5,
-                     rendu_peau=False, variation=0.5, teinte_veines=0.5),
-}
+def _charger_materiaux() -> dict:
+    """Préréglages de matériau de donnees/materiaux.json (chaque entrée part de sa « base »)."""
+    from ..donnees import lire_json
+    d = lire_json("materiaux.json")
+    bases = d.get("bases", {})
+    champs = set(Materiau.__dataclass_fields__)
+    out = {}
+    for nom, e in d.get("materiaux", {}).items():
+        v = dict(bases.get(e.get("base"), {}))
+        v.update({k: x for k, x in e.items() if k != "base"})
+        out[nom] = {k: x for k, x in v.items() if k in champs}
+    return out
+
+
+MATERIAUX = _charger_materiaux()
 
 
 @dataclass

@@ -18,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..donnees import lire_lignes
+
 from . import parametres_json
 
 # mesures gardées avec le favori (affichées dans la liste)
@@ -54,18 +56,10 @@ def lister(dossier) -> list[Favori]:
     return favoris
 
 
-FICHIER_PRENOMS = Path(__file__).resolve().parents[2] / "prenoms.txt"
-
-
 def prenoms(fichier=None) -> tuple:
-    """Prénoms de prenoms.txt (un par ligne, # = commentaire), sans doublon. Relu à chaque appel :
-    on peut en ajouter sans relancer le programme."""
-    try:
-        texte = Path(fichier or FICHIER_PRENOMS).read_text(encoding="utf-8-sig")
-    except OSError:
-        texte = ""
-    noms = (l.strip() for l in texte.splitlines())
-    return tuple(dict.fromkeys(n for n in noms if n and not n.startswith("#"))) or ("Modèle",)
+    """Prénoms de donnees/prenoms.txt (un par ligne, # = commentaire), sans doublon. Relu à
+    chaque appel : on peut en ajouter sans relancer le programme."""
+    return tuple(dict.fromkeys(lire_lignes(str(fichier or "prenoms.txt")))) or ("Modèle",)
 
 
 def nom_aleatoire(dossier, rng=None, sauf=None, fichier=None) -> str:

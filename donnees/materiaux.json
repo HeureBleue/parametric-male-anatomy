@@ -1,0 +1,98 @@
+{
+  "_aide": [
+    "Préréglages de matériau (Rendu › Matériau). Chaque entrée reprend les champs de rendu/scene.py:Materiau ; « base » recopie d'abord un des modèles ci-dessous.",
+    "Couleurs en #rrggbb. Le nom est le texte français (traduit s'il figure dans traductions/en.py)."
+  ],
+  "bases": {
+    "peau": {
+      "rendu_peau": true,
+      "pbr": false,
+      "variation": 0.5,
+      "teinte_veines": 0.5,
+      "diffusion": 0.6,
+      "veloute": 0.3,
+      "micro_relief": 0.5,
+      "ambiante": 0.12,
+      "diffuse": 0.9,
+      "humidite": 0.6,
+      "occlusion": 0.6
+    },
+    "neutre": {
+      "rendu_peau": false,
+      "pbr": false,
+      "variation": 0.0,
+      "teinte_veines": 0.0,
+      "humidite": 0.0,
+      "occlusion": 0.0
+    }
+  },
+  "materiaux": {
+    "Peau claire": {
+      "base": "peau",
+      "peau": "#dbb6a7",
+      "gland": "#bb8590",
+      "scrotum": "#b48a80",
+      "speculaire": 0.35,
+      "brillance": 24
+    },
+    "Peau intermédiaire": {
+      "base": "peau",
+      "peau": "#bf9582",
+      "gland": "#a17478",
+      "scrotum": "#996f64",
+      "speculaire": 0.32,
+      "brillance": 22
+    },
+    "Peau mate": {
+      "base": "peau",
+      "peau": "#9c7460",
+      "gland": "#886166",
+      "scrotum": "#79584d",
+      "speculaire": 0.3,
+      "brillance": 20
+    },
+    "Peau foncée": {
+      "base": "peau",
+      "peau": "#64483b",
+      "gland": "#63444a",
+      "scrotum": "#503a33",
+      "speculaire": 0.36,
+      "brillance": 22
+    },
+    "Argile (sculpture)": {
+      "base": "neutre",
+      "peau": "#b5715a",
+      "gland": "#b5715a",
+      "scrotum": "#b5715a",
+      "speculaire": 0.05,
+      "brillance": 5
+    },
+    "Plâtre (référence)": {
+      "base": "neutre",
+      "peau": "#eeeeea",
+      "gland": "#eeeeea",
+      "scrotum": "#eeeeea",
+      "speculaire": 0.0,
+      "brillance": 1
+    },
+    "Gris neutre": {
+      "base": "neutre",
+      "peau": "#b0b0b0",
+      "gland": "#b0b0b0",
+      "scrotum": "#b0b0b0",
+      "speculaire": 0.15,
+      "brillance": 10
+    },
+    "Peau PBR": {
+      "peau": "#e3b49c",
+      "gland": "#d98f8a",
+      "scrotum": "#c98f7c",
+      "pbr": true,
+      "metal": 0.0,
+      "rugosite": 0.5,
+      "rendu_peau": false,
+      "variation": 0.5,
+      "teinte_veines": 0.5
+    }
+  }
+}
