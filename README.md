@@ -1,4 +1,4 @@
-# 3D Modeler — parametric anatomical model
+# Parametric Male Anatomy Modeler
 
 *[Version française](README.fr.md)*
 

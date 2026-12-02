@@ -1,4 +1,4 @@
-# Modeleur 3D — modèle anatomique paramétrique
+# Modeleur paramétrique d’anatomie masculine
 
 *[English version](README.md)*
 
