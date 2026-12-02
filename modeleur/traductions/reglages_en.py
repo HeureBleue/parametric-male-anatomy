@@ -64,6 +64,22 @@ REGLAGES = {
     "prepuce.longueur_peau": ("Available skin length", "Reference length on the shaft for the continuous-skin mode. When the shaft shortens, part of the reserve advances the foreskin and the rest forms folds."),
     "prepuce.present": ("Foreskin present", "Uncheck for a circumcised penis."),
     "prepuce.couverture": ("Glans coverage", "0: retracted behind the corona; 1: fully covers the glans."),
+    "erection.couplage": ("Penis resting on the simulated scrotum",
+                          "The shaft (a beam under its own weight) rests on the actually simulated sac, "
+                          "which deforms under it; both computations alternate until they agree. "
+                          "Unchecked: the sac is estimated by an ellipse (faster). No effect at 100 %."),
+    "prepuce.physique": ("Physical foreskin (prototype)",
+                         "Prototype: the foreskin is elastic skin simulated over the penis body: attached "
+                         "on the shaft, tightening toward the opening, it cannot pass through the glans "
+                         "and is subject to gravity. Its size is that of full erection: when the penis "
+                         "shrinks, the same skin moves forward and wrinkles. “Glans coverage” sets the "
+                         "rest position at erection; retraction is handled with “Retraction / advance”."),
+    "prepuce.ouverture": ("Opening rest radius",
+                          "Physical foreskin: radius of the opening when the skin is not stretched. Small: "
+                          "the opening is tight and must stretch to pass over the glans."),
+    "prepuce.manipulation": ("Retraction / advance",
+                             "Physical foreskin: moves the skin from its rest position. −100 %: retracted, the "
+                             "inner layer turned out onto the shaft; +100 %: pushed forward as far as possible."),
     "prepuce.epaisseur": ("Thickness", "Thickness of the double layer at the glans; also sets the rounding of the free edge."),
     "prepuce.debord": ("Overhang beyond the tip", "Length of foreskin extending beyond the tip of the glans when it fully covers it."),
     "prepuce.forme_bout": ("Tip shape", "Profile exponent when the foreskin covers the glans: small = tapered, large = rounded."),

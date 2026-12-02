@@ -40,7 +40,9 @@ ONGLETS = [
     ]),
     ("Peau", "Prépuce et veines superficielles (planche F)", [
         ("Prépuce", True, [
-            ("prepuce", "present"), ("prepuce", "couverture"), ("prepuce", "epaisseur"),
+            ("prepuce", "present"), ("prepuce", "physique"), ("prepuce", "ouverture"),
+            ("prepuce", "couverture"),
+            ("prepuce", "manipulation"), ("prepuce", "epaisseur"),
             ("prepuce", "debord"), ("prepuce", "forme_bout"), ("prepuce", "orifice")]),
         ("Prépuce rétracté", True, [
             ("prepuce", "pli"), ("prepuce", "recul"), ("prepuce", "pans_frein"), ("prepuce", "relief_bord")]),
@@ -56,7 +58,7 @@ ONGLETS = [
         ("Érection (physique)", True, [
             ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
             ("erection", "rapport_gland"), ("erection", "tonus"), ("erection", "souplesse_peau"),
-            ("erection", "plis_peau")]),
+            ("erection", "plis_peau"), ("erection", "couplage")]),
         ("Orientation", True, [
             ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
         ("Courbure latérale et torsion", True, [

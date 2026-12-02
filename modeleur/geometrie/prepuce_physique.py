@@ -1,0 +1,536 @@
+"""Prépuce physique (prototype) : un manchon de peau élastique simulé sur le corps de la verge.
+
+Le corps (tige et gland, sans prépuce) est construit d'abord ; la peau du prépuce est ensuite
+une membrane de particules qui cherche son équilibre (dynamique par positions étendue, XPBD,
+avec de petits pas amortis jusqu'au repos) :
+
+* **élasticité** : chaque arête de la grille (autour, le long, en diagonale) a une longueur de
+  repos ; la raideur suit la courbe en J de la peau (molle au début, raide quand elle est très
+  étirée) et presque nulle en compression : comprimée, la peau plisse au lieu de pousser ;
+* **flexion** : arêtes à un sommet d'écart, souples ;
+* **adhérence** : sur la tige, la peau est tenue au corps (dartos) ; les premières rangées sont
+  fixes. « Rétraction / avancée » déplace cette zone collée et tire ou pousse le reste ;
+* **serrage** : la peau se resserre naturellement vers l'orifice (rayon de repos de l'orifice) ;
+  sur le gland, elle est étirée et serre ;
+* **contact** : la peau ne traverse pas le corps (gland compris), avec un peu de frottement ;
+* **pesanteur** : vers le bas du monde, avec la masse réelle de la peau (≈ 1,1 g/cm³).
+
+Les longueurs de repos viennent de la verge en érection complète (la peau ne change pas de
+taille) : quand le corps rétrécit, la même peau est trop grande, elle avance et plisse.
+
+La simulation travaille dans le repère redressé de l'axe (x, y autour, z = abscisse) ; le
+résultat est ensuite balayé le long de l'axe courbe. On en tire le feuillet interne (contre le
+corps), le feuillet externe (épaisseur, amincie quand la peau s'étire, volume conservé) et le
+bord arrondi de l'orifice, ajoutés à la pièce de la verge.
+"""
+from __future__ import annotations
+
+import numpy as np
+from numba import njit
+
+from . import fonctions as F
+
+# --------------------------------------------------------------------------- matériau (CGS)
+PESANTEUR = 981.0             # cm/s²
+DENSITE = 1.1                 # g/cm³
+MODULE_PIED = 1.5e5           # dyn/cm² (0,015 MPa) : pied de la courbe en J (peau à peine tendue)
+COURBE_J = 20.0               # raidissement : E = E₀ (1 + J·(ε − ε_pied)) au-delà du pied
+EPS_PIED = 0.08
+MOU_COMPRESSION = 0.02        # raideur relative en compression (la peau plisse)
+FLEXION = 0.6                 # raideur relative des arêtes de flexion
+CISAILLEMENT = 0.3            # raideur relative des diagonales
+ADHERENCE = 4.0e3             # dyn/cm : tenue de la peau collée sur la tige (par particule)
+FROTTEMENT = 0.15             # frottement au contact (0 : glisse, 1 : colle)
+PRETENSION = 0.08             # la peau est tendue d'environ 8 % en érection
+MARGE = 0.01                  # cm entre le corps et le feuillet interne
+DT = 2.0e-3                   # s
+PAS = 400
+ITERATIONS = 4                # passes de contraintes par pas
+AMORTI = 0.92                 # vitesse gardée à chaque pas (on cherche le repos)
+PAS_RANGEE = 0.08             # cm entre deux rangées de particules
+N_PHI = 96
+RACINE = 0.2                  # cm : la peau simulée part de la racine (jonction avec le pubis)
+FONDU_BASE = 1.5              # cm : l'épaisseur du feuillet part de zéro à la base (pas de marche)
+RESERVE_TIGE = 0.5            # part du raccourcissement de la tige dont la peau avance (le reste
+                              # plisse sur la tige)
+LIBRE_AVANT_SILLON = 0.5      # cm de peau externe libre avant l'attache du feuillet interne
+
+
+# --------------------------------------------------------------------------- corps
+class Corps:
+    """Rayon du corps ρ_b(a, φ) sur une table régulière en a (enveloppe supérieure par méridien),
+    pour le contact, et repère de l'axe pour la pesanteur."""
+
+    def __init__(self, rv, pas=0.02):
+        pe = rv.infos["peau"]
+        idx = pe["idx"]
+        X = rv.piece.points[idx]
+        self.axial = pe["axial"]
+        rho = np.linalg.norm(X - pe["centre"], axis=-1)
+        nt, nphi = idx.shape
+        self.phi = rv.piece.attributs["angle"][idx[nt // 2]].astype(float)
+        self.L = float(pe["L"])
+        a0 = float(np.min(self.axial))
+        self.a = np.arange(a0, self.L + 0.5, pas)
+        table = np.zeros((len(self.a), nphi))
+        for j in range(nphi):
+            # méridien densifié, puis maximum par case (enveloppe : la peau ne rentre pas sous
+            # un surplomb)
+            u = np.linspace(0, nt - 1, 6 * nt)
+            aj = np.interp(u, np.arange(nt), self.axial[:, j])
+            rj = np.interp(u, np.arange(nt), rho[:, j])
+            k = np.clip(np.round((aj - a0) / pas).astype(int), 0, len(self.a) - 1)
+            np.maximum.at(table[:, j], k, rj)
+        # cases vides à l'intérieur (méridien très incliné) : interpolées
+        for j in range(nphi):
+            c = table[:, j]
+            plein = c > 0
+            dernier = np.nonzero(plein)[0].max()
+            c[:dernier] = np.interp(self.a[:dernier], self.a[plein], c[plein])
+        self.table = table
+        self.pas, self.a0 = pas, a0
+
+    def rayon(self, a, phi):
+        """ρ_b interpolé (tableaux de même forme)."""
+        nphi = len(self.phi)
+        u = np.clip((a - self.a0) / self.pas, 0, len(self.a) - 1.001)
+        i = u.astype(int)
+        fu = u - i
+        v = (phi % (2 * np.pi)) / (2 * np.pi) * nphi
+        j = v.astype(int) % nphi
+        fv = v - np.floor(v)
+        j1 = (j + 1) % nphi
+        T = self.table
+        return ((1 - fu) * ((1 - fv) * T[i, j] + fv * T[i, j1]) + fu * ((1 - fv) * T[i + 1, j] + fv * T[i + 1, j1]))
+
+    def enveloppe(self, a, j):
+        """Rayon de la peau drapée sur le méridien j : creux comblés (sillon ponté)."""
+        c = self.table[:, j]
+        pont = np.minimum(np.maximum.accumulate(c), np.maximum.accumulate(c[::-1])[::-1])
+        return np.interp(a, self.a, pont, right=0.0)
+
+
+def _pesanteur_locale(axe, a):
+    """Pesanteur (vers −y du monde) dans le repère redressé (x = φ 0, y = φ π/2, z = axe)."""
+    z0 = np.zeros_like(a)
+    O = axe.balayer(a, z0, z0)
+    ex = axe.balayer(a, z0 + 1.0, z0) - O
+    ey = axe.balayer(a, z0 + 1.0, z0 + 0.5 * np.pi) - O
+    ez = axe.balayer(a + 1e-3, z0, z0) - O
+    ez /= np.linalg.norm(ez, axis=1, keepdims=True)
+    bas = np.array([0.0, -1.0, 0.0])
+    return PESANTEUR * np.column_stack([ex @ bas, ey @ bas, ez @ bas])
+
+
+# --------------------------------------------------------------------------- solveur (Numba)
+@njit(cache=True)
+def _resoudre(x, v, inv_m, cible, k_colle, aretes, repos, raideur, typ, table, a0, pas_a, nphi_b,
+              g_table, g_a0, g_pas, marge, dt, pas, iterations, amorti, frottement, nt, nphi, ecart,
+              exclus):
+    n = x.shape[0]
+    ne = aretes.shape[0]
+    lam = np.zeros(ne)
+    lam_c = np.zeros(n)
+    x_avant = np.empty_like(x)
+    deux_pi = 2.0 * np.pi
+    na = table.shape[0]
+    for _ in range(pas):
+        # prédiction : vitesse amortie + pesanteur
+        for p in range(n):
+            x_avant[p, 0] = x[p, 0]
+            x_avant[p, 1] = x[p, 1]
+            x_avant[p, 2] = x[p, 2]
+            if inv_m[p] > 0:
+                k = int((x[p, 2] - g_a0) / g_pas)
+                k = min(max(k, 0), g_table.shape[0] - 1)
+                for d in range(3):
+                    v[p, d] = amorti * v[p, d] + dt * g_table[k, d]
+                    x[p, d] += dt * v[p, d]
+        lam[:] = 0.0
+        lam_c[:] = 0.0
+        for it in range(iterations):
+            # élasticité (Gauss-Seidel, une itération par petit pas)
+            for e in range(ne):
+                i = aretes[e, 0]
+                j = aretes[e, 1]
+                w = inv_m[i] + inv_m[j]
+                if w == 0.0:
+                    continue
+                dx = x[i, 0] - x[j, 0]
+                dy = x[i, 1] - x[j, 1]
+                dz = x[i, 2] - x[j, 2]
+                L = np.sqrt(dx * dx + dy * dy + dz * dz)
+                if L < 1e-9:
+                    continue
+                L0 = repos[e]
+                eps = L / L0 - 1.0
+                if typ[e] >= 2:          # flexion, cisaillement : symétriques
+                    E = 1.0
+                elif eps < 0.0:
+                    E = MOU_COMPRESSION
+                elif eps < EPS_PIED:
+                    E = 1.0
+                else:
+                    E = 1.0 + COURBE_J * (eps - EPS_PIED)
+                k = raideur[e] * E
+                if typ[e] == 2:
+                    k *= FLEXION
+                elif typ[e] == 3:
+                    k *= CISAILLEMENT
+                alpha = 1.0 / (k * dt * dt)
+                C = L - L0
+                dl = (-C - alpha * lam[e]) / (w + alpha)
+                lam[e] += dl
+                s = dl / L
+                x[i, 0] += inv_m[i] * s * dx
+                x[i, 1] += inv_m[i] * s * dy
+                x[i, 2] += inv_m[i] * s * dz
+                x[j, 0] -= inv_m[j] * s * dx
+                x[j, 1] -= inv_m[j] * s * dy
+                x[j, 2] -= inv_m[j] * s * dz
+            # adhérence (peau collée sur la tige)
+            for p in range(n):
+                if inv_m[p] > 0 and k_colle[p] > 0:
+                    alpha = 1.0 / (k_colle[p] * dt * dt)
+                    for d in range(3):
+                        C = x[p, d] - cible[p, d]
+                        x[p, d] += (-C) * inv_m[p] / (inv_m[p] + alpha)
+            # contact avec le corps (champ de hauteur ρ_b(a, φ), normale dans le plan du méridien)
+            for p in range(n):
+                if inv_m[p] == 0.0:
+                    continue
+                a = x[p, 2]
+                rho = np.sqrt(x[p, 0] ** 2 + x[p, 1] ** 2)
+                u = (a - a0) / pas_a
+                if u < 0.0 or u > na - 2.001:
+                    continue
+                i0 = int(u)
+                fu = u - i0
+                phi = np.arctan2(x[p, 1], x[p, 0])
+                if phi < 0:
+                    phi += deux_pi
+                vv = phi / deux_pi * nphi_b
+                j0 = int(vv) % nphi_b
+                fv = vv - np.floor(vv)
+                j1 = (j0 + 1) % nphi_b
+                r0 = (1 - fv) * table[i0, j0] + fv * table[i0, j1]
+                r1 = (1 - fv) * table[i0 + 1, j0] + fv * table[i0 + 1, j1]
+                rb = (1 - fu) * r0 + fu * r1 + marge
+                if rho >= rb:
+                    continue
+                pente = (r1 - r0) / pas_a
+                nrm = np.sqrt(1.0 + pente * pente)
+                prof = (rb - rho) / nrm
+                if rho > 1e-9:
+                    cx, cy = x[p, 0] / rho, x[p, 1] / rho
+                else:
+                    cx, cy = 1.0, 0.0
+                # normale (radiale − pente · axe) / nrm
+                x[p, 0] += prof * cx / nrm
+                x[p, 1] += prof * cy / nrm
+                x[p, 2] += prof * (-pente) / nrm
+                # frottement : on retire une part du glissement tangent depuis le début du pas
+                if it == iterations - 1:
+                    nx, ny, nz = cx / nrm, cy / nrm, -pente / nrm
+                    gx = x[p, 0] - x_avant[p, 0]
+                    gy = x[p, 1] - x_avant[p, 1]
+                    gz = x[p, 2] - x_avant[p, 2]
+                    gn = gx * nx + gy * ny + gz * nz
+                    x[p, 0] -= frottement * (gx - gn * nx)
+                    x[p, 1] -= frottement * (gy - gn * ny)
+                    x[p, 2] -= frottement * (gz - gn * nz)
+            _feuillets(x, inv_m, nt, nphi, ecart, exclus)
+        for p in range(n):
+            if inv_m[p] > 0:
+                for d in range(3):
+                    v[p, d] = (x[p, d] - x_avant[p, d]) / dt
+    return x
+
+
+@njit(cache=True)
+def _feuillets(x, inv_m, nt, nphi, ecart, exclus):
+    """Contact entre les deux feuillets, colonne par colonne : le pli est la rangée la plus
+    avancée ; avant lui, le feuillet externe ; après lui, le feuillet interne, dessous. Le
+    feuillet externe reste au moins à `ecart` au-dessus de l'interne (rangées proches du pli
+    exclues : elles forment le bord arrondi)."""
+    for j in range(nphi):
+        f = 0
+        zmax = -1e30
+        for i in range(nt):
+            z = x[i * nphi + j, 2]
+            if z > zmax:
+                zmax = z
+                f = i
+        debut_int = f + exclus
+        fin_ext = f - exclus
+        if debut_int >= nt - 1 or fin_ext <= 0:
+            continue
+        # feuillet interne parcouru de la fin (attache) vers le pli : abscisses croissantes
+        q = nt - 1
+        for i in range(fin_ext):
+            p = i * nphi + j
+            if inv_m[p] == 0.0:
+                continue
+            a = x[p, 2]
+            while q - 1 >= debut_int and x[(q - 1) * nphi + j, 2] < a:
+                q -= 1
+            if q - 1 < debut_int:
+                continue
+            p0 = q * nphi + j
+            p1 = (q - 1) * nphi + j
+            a0 = x[p0, 2]
+            a1 = x[p1, 2]
+            if a < a0 or a > a1:
+                continue
+            u = (a - a0) / max(a1 - a0, 1e-9)
+            r0 = np.sqrt(x[p0, 0] ** 2 + x[p0, 1] ** 2)
+            r1 = np.sqrt(x[p1, 0] ** 2 + x[p1, 1] ** 2)
+            h = (1 - u) * r0 + u * r1 + ecart
+            r = np.sqrt(x[p, 0] ** 2 + x[p, 1] ** 2)
+            if r < h and r > 1e-9:
+                k = h / r
+                x[p, 0] *= k
+                x[p, 1] *= k
+
+
+# --------------------------------------------------------------------------- manchon
+def _aretes(nt, nphi):
+    """Arêtes de la grille (rangée i, colonne j périodique) : 0 autour, 1 le long, 2 flexion,
+    3 diagonales."""
+    I, J = np.meshgrid(np.arange(nt), np.arange(nphi), indexing="ij")
+    k = lambda i, j: i * nphi + (j % nphi)        # noqa: E731
+    listes = []
+    for di, dj, t in ((0, 1, 0), (1, 0, 1), (0, 2, 2), (2, 0, 2), (1, 1, 3), (1, -1, 3)):
+        m = I + di < nt
+        listes.append(np.column_stack([k(I[m], J[m]), k(I[m] + di, J[m] + dj), np.full(m.sum(), t)]))
+    A = np.concatenate(listes)
+    return A[:, :2].astype(np.int64), A[:, 2].astype(np.int64)
+
+
+def simuler(pr, rv, rv_ref, axe):
+    """Feuillet de peau à l'équilibre, d'un seul tenant : peau de la tige (collée) → feuillet
+    externe → orifice → feuillet interne → attache au sillon. Renvoie (X (nt, nφ, 3) dans le
+    repère redressé, épaisseur d'un feuillet (nt, nφ), part de muqueuse par rangée (nt,), φ)."""
+    corps = Corps(rv)
+    ref = corps if rv_ref is rv else Corps(rv_ref)
+    prof, prof_ref = rv.infos["profil"], rv_ref.infos["profil"]
+    nphi = N_PHI
+    phi = np.linspace(0.0, 2 * np.pi, nphi, endpoint=False)
+    jb = np.round(phi / (2 * np.pi) * len(corps.phi)).astype(int) % len(corps.phi)
+    jr = np.round(phi / (2 * np.pi) * len(ref.phi)).astype(int) % len(ref.phi)
+    # attache au sillon, adoucie autour (le V du frein reste, sans marche d'un méridien à l'autre)
+    pied_ref = _adoucir(np.asarray(prof_ref.pied, dtype=float).ravel()[jr])
+    pied = _adoucir(np.asarray(prof.pied, dtype=float).ravel()[jb])
+    h = 0.5 * pr.epaisseur                     # un feuillet ; le prépuce couvrant en a deux
+
+    # ---------------- chemin de référence (érection complète, couverture de repos) par méridien :
+    # tige collée puis peau drapée jusqu'à l'orifice ; le feuillet interne revient par le même
+    # chemin, dessous
+    # toute la peau de la tige, depuis la racine : pas de jonction visible sur la tige
+    a_base = float(rv_ref.infos["peau"]["a_p"]) + RACINE
+    a_racine = float(rv.infos["peau"]["a_p"]) + RACINE
+    a_couv = pied_ref + np.maximum(pr.couverture * (ref.L - pied_ref), 0.3)
+    debord = pr.debord * F.rampe(pr.couverture, 0.8, 1.0)
+    chemins = []
+    for j in range(nphi):
+        a = np.linspace(a_base, a_couv[j], 400)
+        r = ref.enveloppe(a, jr[j])
+        if debord > 0:           # au-delà de la pointe : la peau se referme vers l'orifice
+            k = np.linspace(0, 1, 40)[1:]
+            a = np.concatenate([a, a[-1] + 0.7 * debord * k])
+            r = np.concatenate([r, r[-1] + (pr.ouverture - r[-1]) * F.transition(k)])
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(a), np.diff(r)))])
+        G = float(np.interp(pied_ref[j] - LIBRE_AVANT_SILLON, a, s))   # peau collée
+        chemins.append((s, a, r, G))
+    P = np.array([c[0][-1] for c in chemins])                     # jusqu'à l'orifice
+    G = np.array([c[3] for c in chemins])
+    D = P - G                                                       # feuillet externe libre
+    Dint = D + LIBRE_AVANT_SILLON                                   # feuillet interne
+    total = P + Dint
+    nt = int(np.clip(np.ceil(total.max() / PAS_RANGEE), 40, 320)) + 1
+    u = np.linspace(0.0, 1.0, nt)
+    Smat = u[:, None] * total[None, :]                              # abscisse matérielle
+    A_ref = np.empty((nt, nphi))
+    R_ref = np.empty((nt, nphi))
+    for j in range(nphi):
+        s, a, r, _ = chemins[j]
+        sm = Smat[:, j]
+        ext = sm <= P[j]
+        s_eff = np.where(ext, sm, np.maximum(2 * P[j] - sm, P[j] - Dint[j]))
+        A_ref[:, j] = np.interp(s_eff, s, a)
+        rr = np.interp(s_eff, s, r)
+        rb = ref.rayon(A_ref[:, j], np.full(nt, ref.phi[jr[j]]))
+        dessus = F.rampe(A_ref[:, j], pied_ref[j] - 0.1, pied_ref[j] + 0.3)
+        R_ref[:, j] = np.where(ext, np.maximum(rr, rb) + 0.5 * h + h * dessus,
+                               np.minimum(rb + 0.5 * h, rr - 0.5 * h))
+    # repos : sans la prétension d'érection, et resserré vers l'orifice (des deux côtés)
+    pres = np.abs(Smat - P[None, :])
+    serre = F.transition(np.clip(1.0 - pres / 0.8, 0.0, 1.0))
+    R0 = (R_ref / (1.0 + PRETENSION)) * (1.0 - serre) + (pr.ouverture + 0.5 * h) * serre
+    R0 = np.maximum(R0, 0.05)
+    ds = total / (nt - 1) / (1.0 + PRETENSION)
+    muq = F.transition(np.clip((Smat - P[None, :] + 0.25) / 0.5, 0.0, 1.0)).mean(axis=1)
+
+    # ---------------- état initial sur le corps actuel (sillon aligné), selon la manipulation
+    # quand la verge raccourcit, la peau de la tige (de longueur fixe) pousse en partie vers l'avant
+    decal = pied - pied_ref
+    avance_tige = RESERVE_TIGE * np.maximum(-decal, 0.0)
+    libre = D + Dint                                       # peau libre entre collage et attache
+    glisse = pr.manipulation / 100.0
+    # recul de la zone collée : −100 % déplie tout le feuillet interne derrière la couronne ;
+    # +100 % avance jusqu'à porter le pli au-delà de la pointe
+    recul_max = libre - LIBRE_AVANT_SILLON
+    # avancée : le pli reste à l'orifice et le feuillet externe (non étiré) porte le pli au-delà
+    # de la pointe ; le feuillet interne s'étire sur le gland
+    avance_max = np.maximum(corps.L + 0.3 - D - (pied - LIBRE_AVANT_SILLON) - avance_tige, 0.0)
+    delta = np.where(glisse < 0, -glisse * recul_max, -glisse * avance_max) - avance_tige
+    a_g = pied - LIBRE_AVANT_SILLON - delta                              # fin de la zone collée
+    # pli à l'équilibre sans tension : r − a_g = e (externe), r − pied = libre − e (interne)
+    r_pli = np.where(glisse > 0, a_g + D, 0.5 * (a_g + pied + libre))
+    r_pli = np.minimum(r_pli, corps.L + 0.7 * debord + 0.3)
+    deplie = r_pli <= pied + 0.05
+    A0 = np.empty((nt, nphi))
+    R_init = np.empty((nt, nphi))
+    for j in range(nphi):
+        sm = Smat[:, j]
+        x0 = a_racine                 # la racine ne bouge pas : la peau de la tige s'étire ou plisse
+        a = np.empty(nt)
+        col = sm <= G[j]
+        a[col] = x0 + sm[col] * (a_g[j] - x0) / G[j]
+        sl = sm[~col] - G[j]
+        if deplie[j]:                                      # rétracté : une seule couche
+            a[~col] = a_g[j] + sl * (pied[j] - a_g[j]) / libre[j]
+            ext = np.ones(nt, bool)
+        else:
+            if glisse > 0:                                 # pli à l'orifice
+                e = D[j]
+                a[~col] = np.where(sl <= e, a_g[j] + sl * (r_pli[j] - a_g[j]) / e,
+                                   r_pli[j] - (sl - e) * (r_pli[j] - pied[j]) / Dint[j])
+                ext = sm <= G[j] + e
+            else:                                          # pli là où la peau est au repos
+                e = r_pli[j] - a_g[j]
+                k = libre[j] / max(e + (r_pli[j] - pied[j]), 1e-6)      # étirement uniforme
+                sl = sl / k
+                a[~col] = np.where(sl <= e, a_g[j] + sl, r_pli[j] - (sl - e))
+                ext = sm <= G[j] + e * k
+        a = np.maximum(a, x0)
+        rb = corps.rayon(a, np.full(nt, phi[j]))
+        env = corps.enveloppe(a, jb[j])
+        dessus = F.rampe(a, pied[j] - 0.1, pied[j] + 0.3) * (~deplie[j])
+        R_init[:, j] = np.where(ext, np.where(col, rb, np.maximum(env, rb)) + 0.5 * h + h * dessus,
+                                rb + 0.5 * h)
+        A0[:, j] = a
+    # au-delà de la pointe, le rayon du corps est nul : on garde au moins le rayon de repos
+    R_init = np.where(A0 > corps.L - 0.05, np.maximum(R_init, R0), R_init)
+    PHI = np.broadcast_to(phi[None, :], (nt, nphi))
+    X = np.stack([R_init * np.cos(PHI), R_init * np.sin(PHI), A0], axis=-1).reshape(-1, 3).copy()
+    cible = X.copy()
+
+    colle = (Smat <= G[None, :]).ravel()
+    aire = (2 * np.pi * np.maximum(R0, 0.1) / nphi) * ds[None, :]
+    inv_m = (1.0 / (DENSITE * h * aire)).ravel()
+    inv_m[: 2 * nphi] = 0.0                               # base fixe
+    inv_m[-2 * nphi:] = 0.0                               # attache au sillon
+    k_colle = np.where(colle, ADHERENCE, 0.0)
+
+    aretes, typ = _aretes(nt, nphi)
+    Q = np.stack([R0 * np.cos(PHI), R0 * np.sin(PHI), Smat / (1.0 + PRETENSION)], axis=-1).reshape(-1, 3)
+    repos = np.linalg.norm(Q[aretes[:, 0]] - Q[aretes[:, 1]], axis=1)
+    larg = 2 * np.pi * np.maximum(R0.ravel()[aretes[:, 0]], 0.1) / nphi
+    long_ = ds[aretes[:, 0] % nphi]
+    lg = np.where(typ == 0, long_ / repos, np.where(typ == 1, larg / repos, 1.0))
+    raideur = MODULE_PIED * h * np.clip(lg, 0.1, 10.0)
+
+    g_a = np.linspace(corps.a0, corps.L + 4.0, 240)
+    g_tab = _pesanteur_locale(axe, g_a)
+    exclus = int(max(2, np.ceil(1.5 * h / max(float(ds.min()), 1e-3))))
+    X = _resoudre(X, np.zeros_like(X), inv_m, cible, k_colle, aretes, repos, raideur, typ,
+                  corps.table, corps.a0, corps.pas, len(corps.phi), g_tab, g_a[0], g_a[1] - g_a[0],
+                  0.5 * h + MARGE, DT, PAS, ITERATIONS, AMORTI, FROTTEMENT, nt, nphi, h, exclus)
+    X = X.reshape(nt, nphi, 3)
+    # lissage léger (bruit de la résolution, pas de la physique) : autour puis le long
+    for _ in range(2):
+        X[:, :] = 0.25 * np.roll(X, 1, axis=1) + 0.5 * X + 0.25 * np.roll(X, -1, axis=1)
+        X[1:-1] = 0.25 * X[:-2] + 0.5 * X[1:-1] + 0.25 * X[2:]
+
+    # épaisseur : volume conservé (amincie quand la peau s'étire)
+    lc = np.linalg.norm(np.roll(X, -1, axis=1) - X, axis=-1) / (2.0 * R0 * np.sin(np.pi / nphi))
+    ll = np.linalg.norm(np.diff(X, axis=0), axis=-1)
+    ll = np.vstack([ll, ll[-1:]]) / ds[None, :]
+    ep = h / np.clip(lc * ll, 0.5, 3.0)
+    ep *= F.transition(np.clip(Smat / FONDU_BASE, 0.0, 1.0))
+    return X, ep, muq, phi
+
+
+def _adoucir(v, largeur=4):
+    """Moyenne glissante périodique (méridiens)."""
+    k = np.ones(2 * largeur + 1) / (2 * largeur + 1)
+    return np.convolve(np.concatenate([v[-largeur:], v, v[:largeur]]), k, mode="valid")
+
+
+def _normales_grille(X):
+    """Normales de la face « épithélium » d'une grille (nt, nφ, 3) périodique en φ : vers
+    l'extérieur sur la peau de la tige, donc vers le corps sur le feuillet interne replié."""
+    dphi = np.roll(X, -1, axis=1) - np.roll(X, 1, axis=1)
+    da = np.gradient(X, axis=0)
+    n = np.cross(dphi, da)
+    radial = X[:6].copy()
+    radial[..., 2] = 0.0
+    n *= np.sign(np.sum(n[:6] * radial))
+    return n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+
+
+def maillage(X, ep, muq, phi, axe):
+    """Surface fermée du feuillet : face épithéliale (peau puis muqueuse, continue autour de
+    l'orifice) à l'aller, face profonde au retour ; les deux bouts sont enfouis dans le corps.
+    Renvoie (points monde, quads, muqueuse par sommet)."""
+    nt, nphi, _ = X.shape
+    N = _normales_grille(X)
+    enfoui = np.zeros(nt)
+    enfoui[:3] = [0.06, 0.04, 0.02]
+    enfoui[-3:] = [0.02, 0.04, 0.06]
+    radial = X.copy()
+    radial[..., 2] = 0.0
+    radial /= np.maximum(np.linalg.norm(radial, axis=-1, keepdims=True), 1e-12)
+    Xc = X - enfoui[:, None, None] * radial
+    face = Xc + 0.5 * ep[..., None] * N
+    fond = Xc - 0.5 * ep[..., None] * N
+    rangs = np.concatenate([face, fond[::-1]])
+    m = np.concatenate([muq, muq[::-1]])
+    R = len(rangs)
+    rho = np.hypot(rangs[..., 0], rangs[..., 1])
+    ang = np.arctan2(rangs[..., 1], rangs[..., 0])
+    Pw = axe.balayer(rangs[..., 2].ravel(), rho.ravel(), ang.ravel())
+    I, J = np.meshgrid(np.arange(R), np.arange(nphi), indexing="ij")
+    k = lambda i, j: (i % R) * nphi + (j % nphi)       # noqa: E731
+    quads = np.stack([k(I, J), k(I + 1, J), k(I + 1, J + 1), k(I, J + 1)], axis=-1).reshape(-1, 4)
+    return Pw, quads, np.repeat(m, nphi)
+
+
+def ajouter(piece, P, quads, muq, region_prepuce):
+    """Ajoute le manchon à la pièce : attributs repris du sommet du corps le plus proche."""
+    from scipy.spatial import cKDTree
+    from .maillage import aire_volume
+    n0 = len(piece.points)
+    _, plus_proche = cKDTree(piece.points).query(P)
+    att = {}
+    for cle, val in piece.attributs.items():
+        att[cle] = np.concatenate([val, val[plus_proche]])
+    att["region"][n0:] = region_prepuce
+    if "poids_gland" in att:
+        att["poids_gland"][n0:] = 0.0
+    att["muqueuse"] = np.concatenate([piece.attributs.get("muqueuse", np.zeros(n0)), muq])
+    # orientation : volume positif
+    from .maillage import Piece
+    essai = Piece("manchon", P, quads, np.zeros((0, 3), dtype=np.int64))
+    if aire_volume(essai)[1] < 0:
+        quads = quads[:, ::-1]
+    piece.points = np.concatenate([piece.points, P])
+    piece.quads = np.concatenate([piece.quads, quads + n0])
+    piece.attributs = att
+    if piece.uv is not None and piece.quads_uv is not None:
+        m0 = len(piece.uv)
+        piece.uv = np.concatenate([piece.uv, np.zeros((len(P), 2))])
+        piece.quads_uv = np.concatenate([piece.quads_uv, quads + m0])
+    piece.calculer_normales()
+    return piece

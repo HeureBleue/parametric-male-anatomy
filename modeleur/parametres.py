@@ -99,6 +99,11 @@ class Erection:
         1.0, 0.2, 3.0, 0.05, "", "Peau : souplesse",
         aide="Peau simulée : plus souple, elle adhère moins au corps et tombe davantage sous son "
              "poids (prépuce qui pend au repos). Sans effet à 100 %.")
+    couplage: bool = interrupteur(
+        True, "Verge posée sur le scrotum simulé",
+        "La tige (poutre sous son poids) s'appuie sur le sac réellement simulé, qui se déforme "
+        "sous elle ; on alterne les deux calculs jusqu'à l'accord. Décoché : le sac est estimé "
+        "par une ellipse (plus rapide). Sans effet à 100 %.")
     plis_peau: float = reglage(
         1.0, 0.0, 3.0, 0.05, "", "Peau : plis au repos",
         aide="Hauteur des plis là où la peau, plus grande que la tige au repos, est comprimée "
@@ -267,6 +272,21 @@ class Prepuce:
         "Quand la tige raccourcit, une partie de la réserve avance le prépuce et le reste forme des plis.")
     present: bool = interrupteur(
         True, "Prépuce présent", "Décocher pour une verge circoncise.")
+    physique: bool = interrupteur(
+        False, "Prépuce physique (prototype)",
+        "Prototype : le prépuce est une peau élastique simulée sur le corps de la verge : collée "
+        "sur la tige, serrée vers l'orifice, elle ne traverse pas le gland et subit la pesanteur. "
+        "Ses dimensions sont celles de l'érection complète : quand la verge rétrécit, la même peau "
+        "avance et plisse. « Couverture du gland » donne la position de repos en érection ; la "
+        "rétraction se manipule avec « Rétraction / avancée ».")
+    ouverture: float = reglage(
+        1.0, 0.1, 2.0, 0.01, "cm", "Rayon de repos de l'orifice",
+        "Prépuce physique : rayon de l'orifice quand la peau n'est pas tendue. Petit : l'orifice "
+        "serre et doit s'étirer pour passer le gland.")
+    manipulation: float = reglage(
+        0.0, -100.0, 100.0, 1.0, "%", "Rétraction / avancée",
+        "Prépuce physique : déplace la peau depuis sa position de repos. −100 % : rétracté, le "
+        "feuillet interne retourné sur la tige ; +100 % : avancé au maximum.")
     couverture: float = reglage(
         0.0, 0.0, 1.0, 0.01, "", "Couverture du gland",
         "0 : rétracté derrière la couronne ; 1 : couvre entièrement le gland.", cote="F-1")

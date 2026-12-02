@@ -55,6 +55,7 @@ KAPPA = 150.0
 RHO = 1050.0                                            # kg/m³
 G = 9.81
 E_MOU, E_RIGIDE = 8.0e3, 3.0e6                          # Pa (tissu érectile flasque ≈ quelques kPa)
+S_SOUDURE = 0.02                                        # m : jonction péno-scrotale
 K_RACINE, K_LIGAMENT = 3.0, 0.008                        # N·m/rad
 
 
@@ -112,17 +113,31 @@ def _externe(u, h, m, obstacle=None, rayons=None):
     th = np.cumsum(u)
     sth, cth = np.sin(th), np.cos(th)
     y = np.concatenate([[0.0], np.cumsum(sth * h)[:-1]]) + 0.5 * sth * h
+    # près de la racine, la peau du scrotum est soudée à la face ventrale de la tige (jonction
+    # péno-scrotale) : ce n'est pas un appui, le contact commence au-delà
+    soude = rampe(np.cumsum(h) - 0.5 * h, S_SOUDURE, S_SOUDURE + 0.01)
     E = G * np.sum(m * y)
     apres = np.concatenate([np.cumsum(m[::-1])[::-1][1:], [0.0]])
     g_th = G * cth * h * (apres + 0.5 * m)
-    if obstacle is not None:
+    if obstacle is not None and not isinstance(obstacle, tuple):
+        # vrai sac simulé : distance signée à sa silhouette sagittale
+        k_contact = 20.0 * G * float(np.sum(m)) * float(np.sum(h))
+        z = np.concatenate([[0.0], np.cumsum(cth * h)[:-1]]) + 0.5 * cth * h
+        pen, dpy, dpz = obstacle.contact(y, z, rayons)
+        pen = pen * soude
+        E += 0.5 * k_contact * np.sum(pen**2)
+        Fy, Fz = k_contact * pen * dpy, k_contact * pen * dpz
+        apres_y = np.concatenate([np.cumsum(Fy[::-1])[::-1][1:], [0.0]]) + 0.5 * Fy
+        apres_z = np.concatenate([np.cumsum(Fz[::-1])[::-1][1:], [0.0]]) + 0.5 * Fz
+        g_th = g_th + h * (cth * apres_y - sth * apres_z)
+    elif obstacle is not None:
         k_contact = 20.0 * G * float(np.sum(m)) * float(np.sum(h))
         yc, zc, Ay, Az = obstacle
         z = np.concatenate([[0.0], np.cumsum(cth * h)[:-1]]) + 0.5 * cth * h
         ay_, az_ = Ay + rayons, Az + rayons
         dy, dz = (y - yc) / ay_, (z - zc) / az_
         rr = np.sqrt(dy**2 + dz**2)
-        pen = np.maximum(1.0 - rr, 0.0)
+        pen = np.maximum(1.0 - rr, 0.0) * soude
         E += 0.5 * k_contact * np.sum(pen**2)
         # dE/dy_i, dE/dz_i puis report sur les angles (y_i, z_i dépendent des θ_j, j ≤ i)
         k = -k_contact * pen / np.maximum(rr, 1e-9)
@@ -138,6 +153,7 @@ def _poutre(h, m, EI, k0, u_repos, kmax, obstacle=None, rayons=None):
     c = np.concatenate([[k0], EI[1:] / h[1:]])
     c_pen = 50.0 * c.max()
     hk = h * kmax
+    hk[0] = np.inf             # rotation à la racine (ligament) : le raccord étale ensuite le coude
     # énergies de l'ordre du millijoule : mise à l'échelle pour les critères d'arrêt
     echelle = 1.0 / max(float(np.sum(c)) * 1e-3, 1e-12)
 
@@ -186,8 +202,9 @@ def _sections(p, s, ventral=False):
     return b, a
 
 
-def appliquer_erection(p):
-    """Renvoie (paramètres apparents, EtatErection). À 100 %, les paramètres sont rendus tels quels."""
+def appliquer_erection(p, sac=None):
+    """Renvoie (paramètres apparents, EtatErection). À 100 %, les paramètres sont rendus tels quels.
+    `sac` : silhouette du scrotum simulé (couplage.Silhouette) ; sinon une ellipse estimée."""
     er = p.erection
     taux = float(er.taux)
     P = pression(taux)
@@ -304,7 +321,7 @@ def appliquer_erection(p):
     m_e, EI_e, k0_e, kmax_e = proprietes(q, me, he, E_e, K_LIGAMENT + K_RACINE * rig)
     u_repos = lock * u_repos1
     rayons = _sections(q, me, ventral=True)[0] / 100.0     # face ventrale tournée vers le sac
-    u = _poutre(he, m_e, EI_e, k0_e, u_repos, kmax_e, obstacle, rayons)
+    u = _poutre(he, m_e, EI_e, k0_e, u_repos, kmax_e, sac if sac is not None else obstacle, rayons)
     th = np.cumsum(u)
     # Le profil des paramètres (raccord d'élévation compris) plus l'écart de la poutre à son
     # équilibre de 100 % ; l'écart s'installe sur une longueur de raccord au moins égale à
@@ -314,7 +331,7 @@ def appliquer_erection(p):
     t_ref = np.interp(np.minimum(s_prof * L1 / Le, L1), axe1.s, axe1.tangage)
     hv_, a_ = _sections(q, s_prof, ventral=True)
     k_lim = 0.85 / np.maximum(np.maximum(hv_, a_), 0.3)       # 1/cm
-    s_rac = max(2.0 * r_b, 2.0)
+    s_rac = 0.6                # la poutre respecte déjà la courbure limite : raccord court
     for _ in range(6):        # raccord allongé tant que le coude reste plus serré que la section
         ecart = np.interp(s_prof, me, th - th1) * rampe(s_prof, 0.0, s_rac)
         t_prof = t_ref + ecart
