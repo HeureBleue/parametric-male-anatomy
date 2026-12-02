@@ -1,0 +1,117 @@
+{
+  "format": "modeleur3d-parametres",
+  "version": 3,
+  "application": "1.0.0",
+  "date": "2026-12-01T16:03:56",
+  "parametres": {
+    "axe": {
+      "longueur_proximale": 4.52,
+      "longueur_intermediaire": 4.18,
+      "longueur_precoronale": 1.0,
+      "flexion_proximale": 0.0,
+      "flexion_distale": 0.0
+    },
+    "epaisseurs": {
+      "dorsale_proximale": 1.6,
+      "ventrale_proximale": 2.08,
+      "dorsale_intermediaire": 1.56,
+      "ventrale_intermediaire": 2.02,
+      "dorsale_distale": 1.5,
+      "ventrale_distale": 1.95
+    },
+    "largeurs": {
+      "proximale": 3.97,
+      "intermediaire": 3.87,
+      "distale": 3.74
+    },
+    "coupe": {
+      "decalage_spongieux": 1.26,
+      "rayon_spongieux": 0.59,
+      "aplatissement_dorsal": 0.35,
+      "sillon_dorsal": 0.03,
+      "sillons_ventraux": 0.03
+    },
+    "gland": {
+      "rayon_coronal": 0.45,
+      "rayon_apical": 1.45,
+      "longueur": 3.4,
+      "saillie_couronne": 0.2,
+      "obliquite_couronne": 1.0,
+      "profondeur_sillon": 0.15,
+      "largeur_sillon": 0.7,
+      "encoche_frein": 0.45,
+      "largeur_encoche": 30.0,
+      "frein": 0.06,
+      "meat_longueur": 0.65,
+      "meat_largeur": 0.1,
+      "meat_profondeur": 0.18,
+      "meat_decalage": 0.15
+    },
+    "posture": {
+      "elevation": 20.0,
+      "raccord_elevation": 3.0,
+      "azimut": 0.0,
+      "courbure_laterale": 0.0,
+      "position_courbure_laterale": 0.5,
+      "etendue_courbure_laterale": 0.4,
+      "torsion": 0.0
+    },
+    "prepuce": {
+      "present": true,
+      "couverture": 0.0,
+      "epaisseur": 0.22,
+      "debord": 0.5,
+      "forme_bout": 1.6,
+      "pli": 0.15,
+      "orifice": 0.15
+    },
+    "details": {
+      "raphe": 0.03,
+      "veines": true,
+      "veines_laterales": 0,
+      "veines_ramification": 0.5,
+      "veines_etalement": 0.5,
+      "veines_calibre": 0.264,
+      "veines_saillie": 0.07,
+      "veines_profondeur": 0.35,
+      "veines_sinuosite": 0.35,
+      "veines_graine": 7
+    },
+    "socle": {
+      "present": true,
+      "rayon_raccord": 0.9,
+      "demi_largeur": 7.5,
+      "hauteur_haut": 6.0,
+      "hauteur_bas": 8.5,
+      "epaisseur": 3.0,
+      "bombement": 1.2,
+      "arrondi": 1.0,
+      "coussinet": 1.5
+    },
+    "scrotum": {
+      "present": true,
+      "physique": true,
+      "largeur": 6.6,
+      "hauteur": 5.8,
+      "profondeur": 4.8,
+      "testicule_longueur": 4.4,
+      "testicule_diametre": 2.9,
+      "epaisseur_tissu": 0.35,
+      "contraction": 0.2,
+      "plenitude": 0.3,
+      "rides": 0.5,
+      "ecartement": 0.62,
+      "sillon": 0.55,
+      "asymetrie": 0.5,
+      "relachement": 0.2,
+      "col": 0.15,
+      "abaissement": 0.3,
+      "avancee": 0.0
+    },
+    "maillage": {
+      "resolution_angulaire": 128,
+      "resolution_axiale": 260,
+      "resolution_scrotum": 40
+    }
+  }
+}

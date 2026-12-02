@@ -1,0 +1,425 @@
+"""Essai de bout en bout de l'interface : fenêtre réelle, réglages en rafale, annulation,
+affichages, fichiers. Lancer : python -m pytest tests/test_interface.py (une fenêtre s'ouvre
+brièvement)."""
+import os
+import random
+import time
+
+os.environ.setdefault("QT_API", "pyside6")
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from modeleur import parametres as P
+from modeleur.i18n import tr
+from modeleur.fichiers import parametres_json
+
+
+@pytest.fixture(scope="module")
+def fenetre(tmp_path_factory):
+    app = QApplication.instance() or QApplication([])
+    from modeleur.interface.fenetre import FenetrePrincipale
+    d = tmp_path_factory.mktemp("ui")
+    f = FenetrePrincipale(confirmer_fermeture=False, fichier_reglages=d / "config.ini")
+    f.show()
+    app.processEvents()
+    yield f, app, d
+    f.close()
+    app.processEvents()
+
+
+def attendre(app, f):
+    """Jusqu'à ce que le modèle affiché corresponde aux réglages (calcul en arrière-plan)."""
+    app.processEvents()
+    f.attendre_modele()
+    app.processEvents()
+
+
+def test_reglages_en_rafale(fenetre):
+    f, app, _ = fenetre
+    rng = random.Random(3)
+    cles = [(g, m["nom"], m) for g in P.GROUPES for m in P.definitions(g) if g != "maillage"]
+    t0 = time.perf_counter()
+    n = 0
+    for _ in range(120):
+        g, c, m = rng.choice(cles)
+        if m["type"] == "bool":
+            v = not f.params.lire(g, c)
+        elif m["type"] == "int":
+            v = rng.randint(m["mini"], min(m["maxi"], m["mini"] + 20))
+        else:
+            v = rng.uniform(m["mini"], m["maxi"])
+        f.panneau.widgets[(g, c)].definir(v)
+        f._sur_valeur(g, c, P.convertir(v, m))
+        attendre(app, f)
+        n += 1
+    dt = (time.perf_counter() - t0) / n
+    assert f.modele is not None
+    assert tr("Erreur de construction : {exc} (dernier modèle conservé)", exc="")[:6] not in f.lab_alerte.text()
+    print(f"\n{n} changements, {dt * 1000:.0f} ms par changement (géométrie + affichage)")
+
+
+def test_annuler_retablir(fenetre):
+    f, app, _ = fenetre
+    f.appliquer_jeu(P.Parametres())
+    f.pile.clear()
+    f._sur_valeur("axe", "longueur_proximale", 6.0)
+    f._sur_valeur("axe", "longueur_proximale", 6.5)     # fusionné avec le précédent
+    f._sur_valeur("gland", "longueur", 4.0)
+    attendre(app, f)
+    assert f.pile.count() == 2
+    f.pile.undo(); f.pile.undo()
+    attendre(app, f)
+    assert f.params.axe.longueur_proximale == P.AxeLongitudinal().longueur_proximale
+    assert f.panneau.widgets[("axe", "longueur_proximale")].valeur() == pytest.approx(
+        P.AxeLongitudinal().longueur_proximale)
+    f.pile.redo()
+    attendre(app, f)
+    assert f.params.axe.longueur_proximale == 6.5
+
+
+def test_affichages(fenetre):
+    f, app, _ = fenetre
+    sc = f.scene
+    for couleurs in ["Régions", "Courbure moyenne", "Normales", "Matériau"]:
+        sc.appliquer_affichage(couleurs=couleurs)
+    for mode in ["Surface + arêtes", "Fil de fer", "Points", "Surface"]:
+        sc.appliquer_affichage(mode=mode)
+    sc.appliquer_affichage(isolignes=True, silhouette=True, axe=True, schema=True, grille=True, regle=True,
+                           coupe_sagittale=True)
+    f._sur_valeur("axe", "flexion_distale", 25.0)
+    attendre(app, f)
+    sc.appliquer_affichage(isolignes=False, silhouette=False, axe=False, schema=False, grille=False, regle=False,
+                           coupe_sagittale=False)
+    for pre in ["Studio", "Face", "Rasante", "Contre-jour", "Kit VTK", "Studio"]:
+        sc.appliquer_eclairage(prereglage=pre)
+    sc.appliquer_eclairage(occlusion=True)
+    sc.appliquer_eclairage(occlusion=False)
+    for pre in ["Peau PBR", "Plâtre (référence)", "Peau claire"]:
+        sc.appliquer_materiau(prereglage=pre)
+    for v in ["face", "profil_droit", "dessus", "trois_quarts"]:
+        sc.vue(v)
+    app.processEvents()
+
+
+def test_glissement_apercu(fenetre):
+    f, app, _ = fenetre
+    f._derniere_duree = 100.0
+    f._sur_glissement(True)
+    for v in (10, 11, 12, 13):
+        f._sur_valeur("axe", "longueur_proximale", float(v) / 2)
+        attendre(app, f)
+    assert f.modele.pieces["verge"].grille[1] == f.params.maillage.resolution_angulaire // 2
+    f._sur_glissement(False)
+    attendre(app, f)
+    assert f.modele.pieces["verge"].grille[1] == f.params.maillage.resolution_angulaire
+
+
+def test_fichiers(fenetre):
+    f, app, d = fenetre
+    f.chemin = d / "essai.json"
+    assert f.enregistrer()
+    p, etat, rq = parametres_json.charger(d / "essai.json")
+    assert p.vers_dict() == f.params.vers_dict()
+    assert "camera" in etat
+    f.ouvrir(d / "essai.json")
+    attendre(app, f)
+    from modeleur.interface.fenetre import exporter_vues
+    ecrits = exporter_vues(f.modele, f.scene, {"vues": ["courante", "profil_droit"], "taille": (512, 512),
+                                               "rendu": True, "transparent": True, "profondeur": True,
+                                               "normales": True, "masque": True, "dossier": str(d),
+                                               "prefixe": "essai"})
+    assert len(ecrits) == 10 and all(e.exists() for e in ecrits)
+    f.vue3d.screenshot(str(d / "fenetre.png"))
+
+
+def test_endurance_memoire(fenetre):
+    """300 modifications, dont des changements de résolution (acteurs recréés) : la mémoire reste stable."""
+    from tests.test_performance import memoire_processus_mo
+    f, app, _ = fenetre
+    rng = random.Random(9)
+    for _ in range(20):
+        f._sur_valeur("axe", "longueur_proximale", rng.uniform(3, 8))
+        attendre(app, f)
+    avant = memoire_processus_mo()
+    # comme un utilisateur qui fait glisser les curseurs : aperçus allégés, puis une
+    # reconstruction complète à chaque relâchement (tous les 25 tours)
+    try:
+        for i in range(300):
+            if i % 25 == 0:
+                f._sur_glissement(False)
+                f._sur_valeur("maillage", "resolution_angulaire", rng.choice([64, 96, 128]))
+                attendre(app, f)
+                f._sur_glissement(True)
+            f._sur_valeur("axe", "flexion_proximale", rng.uniform(-60, 40))
+            f._sur_valeur("prepuce", "couverture", rng.uniform(0, 1))
+            attendre(app, f)
+    finally:
+        f._sur_glissement(False)
+        attendre(app, f)
+    apres = memoire_processus_mo()
+    print(f"\nInterface : mémoire {avant:.0f} -> {apres:.0f} Mo après 300 modifications")
+    assert apres - avant < 150
+
+
+def test_barre_des_vues(fenetre):
+    """Boutons de vue, bascule du scrotum (annulable) et règle de mesure."""
+    f, app, _ = fenetre
+    textes = [a.text() for a in f.barre_vues.actions()]
+    for t in ("Face", "3/4", "Côté", "Dessus", "Dessous", "Scrotum", "Règle"):
+        assert tr(t) in textes
+    cam = f.scene.pl.camera
+    for a in f.barre_vues.actions():
+        if a.text() in (tr("Côté"), tr("Dessus")):
+            a.trigger()
+            app.processEvents()
+            d = np.subtract(cam.position, cam.focal_point)
+            d = d / np.linalg.norm(d)
+            attendu = {tr("Côté"): (-1, 0, 0), tr("Dessus"): (0, 1, 0.15)}[a.text()]
+            assert np.dot(d, attendu / np.linalg.norm(attendu)) > 0.99
+    present = f.params.scrotum.present
+    f.act_scrotum.trigger()
+    attendre(app, f)
+    assert f.params.scrotum.present != present
+    assert ("scrotum" in f.modele.pieces) == f.params.scrotum.present
+    f.pile.undo()
+    attendre(app, f)
+    assert f.params.scrotum.present == present and f.act_scrotum.isChecked() == present
+    f.act_mesure.trigger()
+    app.processEvents()
+    assert f.scene.affichage.mesure and f.panneau_rendu.w_aff["mesure"].isChecked()
+    assert "mesure" in f.scene._extras
+    f.act_mesure.trigger()
+    app.processEvents()
+    assert not f.scene.affichage.mesure
+
+
+def test_favoris(fenetre):
+    """Ajouter le modèle aux favoris, le modifier, recharger le favori (annulable), renommer,
+    supprimer. Le dossier des favoris est celui du test (à côté de config.ini)."""
+    f, app, d = fenetre
+    assert f.dossier_favoris == d / "favoris"
+    attendre(app, f)
+    f.params.details.veines_graine = 123
+    f.appliquer_reglage("axe", "longueur_proximale", 5.5)
+    attendre(app, f)
+    fav = f.ajouter_favori("Essai favori")
+    assert fav is not None and fav.chemin.exists() and fav.vignette.exists()
+    pf = f.panneau_favoris
+    assert [x.nom for x in pf.favoris()] == ["Essai favori"]
+    assert pf.selection().chemin == fav.chemin
+    f.appliquer_reglage("axe", "longueur_proximale", 3.0)
+    f.scene.appliquer_materiau(peau="#123456")
+    attendre(app, f)
+    assert f.charger_favori(fav)
+    attendre(app, f)
+    assert f.params.axe.longueur_proximale == 5.5 and f.params.details.veines_graine == 123
+    assert f.scene.materiau.peau != "#123456"
+    f.pile.undo()
+    attendre(app, f)
+    assert f.params.axe.longueur_proximale == 3.0
+    pf.filtre.setText("rien")
+    assert pf.liste.item(0).isHidden()
+    pf.filtre.setText("")
+    fav = pf.renommer(fav, "Autre nom")
+    assert [x.nom for x in pf.favoris()] == ["Autre nom"]
+    f.mettre_a_jour_favori(fav)
+    from modeleur.fichiers import favoris as FV
+    assert FV.charger(fav)[0].axe.longueur_proximale == 3.0
+    pf.supprimer(fav)
+    assert pf.favoris() == [] and not fav.chemin.exists()
+
+
+def test_nom_du_modele(fenetre):
+    """Jamais « sans titre » : un nouveau modèle reçoit un prénom, repris par l'enregistrement."""
+    from modeleur.fichiers.favoris import PRENOMS
+    f, app, d = fenetre
+    f.nouveau()
+    assert f.chemin is None and f.nom.split(" ")[0] in PRENOMS
+    assert f.nom in f.windowTitle() and "sans titre" not in f.windowTitle()
+    assert f._nom_base() and f._nom_base() != "modele"
+    f.chemin = d / "Paul.json"
+    f._titre()
+    assert "Paul.json" in f.windowTitle()
+
+
+def test_vues_gros_plans_et_sections(fenetre):
+    """Nouveaux points de vue, gros plans, réinitialisation d'une section, lien schémas → curseur."""
+    f, app, _ = fenetre
+    attendre(app, f)
+    from modeleur.fichiers.images import VUES_STANDARD
+    from modeleur.interface.dialogues import NOMS_VUES
+    for v in VUES_STANDARD:
+        assert v in NOMS_VUES
+        f.scene.vue(v)
+    for nom in f.scene.GROS_PLANS:
+        assert f.scene.gros_plan(nom), nom
+        assert np.isfinite(f.scene.pl.camera.position).all()
+    # réinitialiser une section : annulable, ne touche qu'à ses réglages
+    f._sur_valeur("gland", "v_frein", 0.3)
+    f._sur_valeur("axe", "longueur_proximale", 6.0)
+    titre = "Dessous : frein et V ventral"
+    from modeleur.interface.organisation import ONGLETS
+    cles = [c for _, _, secs in ONGLETS for t, _, cs in secs if t == titre for c in cs]
+    f.reinitialiser_cles(cles, titre)
+    assert f.params.gland.v_frein == P.definition("gland", "v_frein")["defaut"]
+    assert f.params.axe.longueur_proximale == 6.0
+    f.pile.undo()
+    assert f.params.gland.v_frein == 0.3
+    # survol d'un réglage → planche ; clic sur une cote → curseur visible
+    f.panneau.reglageSurvole.emit("scrotum", "ecartement")
+    assert f.panneau_schemas.planche.code == "H"
+    f.panneau_schemas.reglageChoisi.emit("scrotum", "ecartement")
+    app.processEvents()
+    assert f.panneau.onglets.tabText(f.panneau.onglets.currentIndex()) == tr("Scrotum")
+    attendre(app, f)
+
+
+def test_onglet_reglages(fenetre):
+    """Onglet Réglages : thème et taille du texte en direct, langue au redémarrage, cases
+    reliées au menu Édition et aux schémas, disposition des panneaux rétablie."""
+    from PySide6.QtCore import QSettings
+    f, app, d = fenetre
+    r = f.panneau_reglages
+    assert f.dock_reglages.windowTitle() == tr("Réglages")
+    # thème clair et texte plus grand : appliqués tout de suite, enregistrés
+    r.theme.setCurrentIndex(r.theme.findData("clair"))
+    r.taille.setValue(13)
+    app.processEvents()
+    assert app.font().pointSize() == 13 and "13pt" not in app.styleSheet() and "12pt" in app.styleSheet()
+    assert app.palette().window().color().lightness() > 200
+    ini = QSettings(str(d / "config.ini"), QSettings.IniFormat)
+    assert ini.value("interface/theme") == "clair" and int(ini.value("interface/taille_texte")) == 13
+    r.theme.setCurrentIndex(r.theme.findData("sombre"))
+    r.taille.setValue(10)
+    assert app.palette().window().color().lightness() < 80
+    # langue : enregistrée, avis de redémarrage tant qu'elle diffère de la langue en service
+    assert r.avis.isHidden()
+    r.langue.setCurrentIndex(r.langue.findData("fr"))
+    assert not r.avis.isHidden() and QSettings(str(d / "config.ini"), QSettings.IniFormat).value(
+        "interface/langue") == "fr"
+    r.langue.setCurrentIndex(r.langue.findData("en"))
+    assert r.avis.isHidden()
+    # aperçu allégé : case de l'onglet ↔ menu Édition
+    r.apercu.setChecked(False)
+    assert not f.apercu_pendant_glissement and not f.act_apercu.isChecked()
+    f.act_apercu.setChecked(True)
+    assert f.apercu_pendant_glissement and r.apercu.isChecked()
+    # schémas : la case de l'onglet Schémas et celle des réglages restent d'accord
+    f.panneau_schemas.suivre.setChecked(False)
+    assert not r.suivre.isChecked()
+    r.suivre.setChecked(True)
+    assert f.panneau_schemas.suivre.isChecked()
+    # disposition : un panneau fermé revient
+    f.dock_mesures.close()
+    f.retablir_disposition()
+    app.processEvents()
+    assert f.dock_mesures.isVisible() or f.dock_mesures.isVisibleTo(f)
+
+
+def test_objet_de_comparaison(fenetre):
+    """Choisir un objet le pose dans la scène, ajoute les rapports en tête de l'onglet Comparer
+    et survit à l'export / import de l'état de la scène."""
+    f, app, _ = fenetre
+    p = f.panneau_rendu
+    combo = p.w_aff["objet"]
+    assert combo.currentData() == "" and not any(k.startswith("objet") for k in f.scene._extras)
+    racines = lambda: [p.arbre_comparaison.topLevelItem(i).text(1)
+                       for i in range(p.arbre_comparaison.topLevelItemCount())]
+    assert len(racines()) == 4 and not any(tr("Comparé à : {nom}", nom="")[:5] in t for t in racines())
+    combo.setCurrentIndex(combo.findData("canette"))
+    attendre(app, f)
+    assert f.scene.affichage.objet == "canette"
+    assert {"objet_0", "objet_1", "objet_nom"} <= set(f.scene._extras)
+    assert racines()[0] == tr("Comparé à : {nom}", nom=tr("Canette de soda 33 cl"))
+    assert p.arbre_comparaison.topLevelItem(0).childCount() == 4
+    # debout puis feuille A4 (graduations) : les anciens acteurs sont remplacés
+    p.w_aff["objet_pose"].setCurrentIndex(p.w_aff["objet_pose"].findData("debout"))
+    combo.setCurrentIndex(combo.findData("a4"))
+    attendre(app, f)
+    assert "objet_graduations" in f.scene._extras and "objet_2" not in f.scene._extras
+    etat = f.scene.exporter_etat()
+    assert etat["affichage"]["objet"] == "a4" and etat["affichage"]["objet_pose"] == "debout"
+    # le menu « Objet ▾ » de la barre choisit aussi l'objet
+    act = next(a for a in f.bouton_objet.menu().actions() if a.text() == tr("Banane"))
+    act.trigger()
+    attendre(app, f)
+    assert combo.currentData() == "banane" and f.scene.affichage.objet == "banane"
+    f.scene.importer_etat(etat)
+    p.synchroniser()
+    assert combo.currentData() == "a4"
+    combo.setCurrentIndex(combo.findData(""))
+    attendre(app, f)
+    assert not any(k.startswith("objet") for k in f.scene._extras)
+    assert len(racines()) == 4
+
+
+def test_verrous_et_defauts_du_modele(fenetre):
+    """Cadenas : bloque la section. Épingle : les valeurs actuelles deviennent la cible de ↺
+    (section et curseur) ; « valeurs d'origine » et « Nouveau » rendent les défauts de base.
+    Les deux sont enregistrés avec le modèle (fichier et favori)."""
+    from modeleur.parametres import definition
+    from modeleur.interface.organisation import ONGLETS
+    f, app, d = fenetre
+    pn = f.panneau
+    titre, _, cles = ONGLETS[0][2][0]
+    g, c = next(k for k in cles if definition(*k)["type"] != "bool")
+    base = definition(g, c)["defaut"]
+    w = pn.widgets[(g, c)]
+    cadenas, epingle, raz, _ = pn._boutons_section[titre]
+    # cadenas
+    cadenas.click()
+    assert pn.verrous() == [titre] and not w.isEnabled() and not raz.isEnabled() and f.modifie
+    cadenas.click()
+    assert pn.verrous() == [] and w.isEnabled() and raz.isEnabled()
+    # épingle : une autre valeur devient le défaut du modèle
+    autre = w.meta["mini"] + (w.meta["maxi"] - w.meta["mini"]) * 0.8
+    w.champ.setValue(autre)
+    v = f.params.lire(g, c)
+    assert v != base
+    epingle.click()
+    assert f.defauts_modele[(g, c)] == v
+    w.champ.setValue(base)
+    raz.click()                                  # ↺ de la section → défaut du modèle
+    assert f.params.lire(g, c) == v
+    w.champ.setValue(base)
+    w.raz.click()                                # ↺ du curseur aussi
+    assert f.params.lire(g, c) == v
+    pn.reglagesOrigine.emit(list(cles), titre)   # menu de l'épingle : valeurs d'origine
+    assert f.params.lire(g, c) == base
+    f.pile.undo()
+    assert f.params.lire(g, c) == v
+    # enregistré avec le modèle, relu à l'ouverture
+    pn.verrouiller(titre, True)
+    f.chemin = d / "defauts.json"
+    assert f.enregistrer()
+    f.nouveau()
+    assert f.defauts_modele == {} and pn.verrous() == [] and f.params.lire(g, c) == base
+    assert w.defaut == base
+    f.ouvrir(d / "defauts.json")
+    assert f.defauts_modele[(g, c)] == v and pn.verrous() == [titre] and not w.isEnabled()
+    # favori : même chose
+    fav = f.ajouter_favori("Défauts")
+    f.nouveau()
+    assert f.charger_favori(fav)
+    assert f.defauts_modele[(g, c)] == v and pn.verrous() == [titre]
+    pn.defautModeleOublie.emit(list(cles), titre)
+    assert (g, c) not in f.defauts_modele and w.defaut == base
+    pn.verrouiller(titre, False)
+    f.nouveau()
+
+
+def test_aucun_texte_sans_traduction(fenetre):
+    """Après tous les essais de l'interface (et l'ouverture des boîtes d'export), aucun texte
+    n'a été demandé à `tr()` sans traduction anglaise."""
+    from modeleur import i18n
+    from modeleur.interface.dialogues import DialogueImages, DialogueMaillage
+    f, app, d = fenetre
+    assert i18n.langue() == "en"
+    DialogueImages(d, "x", f).deleteLater()
+    DialogueMaillage(list(f.modele.pieces), d, "x", f).deleteLater()
+    f.analyser_qualite()
+    f.dock_mesures.show()
+    f._maj_mesures()
+    assert not i18n.MANQUANTS, sorted(i18n.MANQUANTS)

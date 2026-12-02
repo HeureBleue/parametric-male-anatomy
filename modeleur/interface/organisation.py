@@ -1,0 +1,107 @@
+"""Rangement des réglages dans l'interface : onglets, puis sections repliables.
+
+Les groupes de `parametres.py` restent ceux des fichiers JSON (compatibilité) ; ici on
+les présente par partie du corps, en découpant les groupes trop longs (gland, scrotum,
+prépuce) en sections courtes. Chaque réglage apparaît exactement une fois.
+"""
+from __future__ import annotations
+
+from .. import parametres as P
+
+# (titre de l'onglet, infobulle, [(titre de la section, ouverte par défaut, [(groupe, clé), ...])])
+ONGLETS = [
+    ("Tige", "Longueurs, épaisseurs, largeurs et coupe de la tige (planches A, B et C)", [
+        ("A · Axe longitudinal et flexions", True, [
+            ("axe", "longueur_proximale"), ("axe", "longueur_intermediaire"), ("axe", "longueur_precoronale"),
+            ("axe", "flexion_proximale"), ("axe", "flexion_distale")]),
+        ("A · Épaisseurs dorsales et ventrales", True, [
+            ("epaisseurs", "dorsale_proximale"), ("epaisseurs", "ventrale_proximale"),
+            ("epaisseurs", "dorsale_intermediaire"), ("epaisseurs", "ventrale_intermediaire"),
+            ("epaisseurs", "dorsale_distale"), ("epaisseurs", "ventrale_distale")]),
+        ("B · Largeurs (vue du dessus)", True, [
+            ("largeurs", "proximale"), ("largeurs", "intermediaire"), ("largeurs", "distale")]),
+        ("C · Coupe transversale", False, [
+            ("coupe", "arrondi_section"), ("coupe", "decalage_spongieux"), ("coupe", "rayon_spongieux"),
+            ("coupe", "aplatissement_dorsal"), ("coupe", "sillon_dorsal"), ("coupe", "sillons_ventraux"),
+            ("details", "raphe")]),
+    ]),
+    ("Gland", "Profil du gland, couronne, frein et méat (planches A, D et E)", [
+        ("Profil du gland", True, [
+            ("gland", "longueur"), ("gland", "rayon_coronal"), ("gland", "rayon_apical"),
+            ("gland", "abaissement_apical"), ("gland", "creux_dorsal")]),
+        ("Couronne et sillon", True, [
+            ("gland", "saillie_couronne"), ("gland", "obliquite_couronne"),
+            ("gland", "profondeur_sillon"), ("gland", "largeur_sillon")]),
+        ("Dessous : frein et V ventral", True, [
+            ("gland", "encoche_frein"), ("gland", "largeur_encoche"), ("gland", "v_frein"), ("gland", "frein")]),
+        ("Méat", False, [
+            ("gland", "meat_longueur"), ("gland", "meat_largeur"), ("gland", "meat_profondeur"),
+            ("gland", "meat_decalage")]),
+    ]),
+    ("Peau", "Prépuce et veines superficielles (planche F)", [
+        ("Prépuce", True, [
+            ("prepuce", "present"), ("prepuce", "couverture"), ("prepuce", "epaisseur"),
+            ("prepuce", "debord"), ("prepuce", "forme_bout"), ("prepuce", "orifice")]),
+        ("Prépuce rétracté", True, [
+            ("prepuce", "pli"), ("prepuce", "recul"), ("prepuce", "pans_frein"), ("prepuce", "relief_bord")]),
+        ("Veines superficielles", False, [
+            ("details", "veines"), ("details", "veines_dorsale_double"), ("details", "veines_laterales"),
+            ("details", "veines_ramification"), ("details", "veines_etalement"), ("details", "veines_calibre"),
+            ("details", "veines_saillie"), ("details", "veines_profondeur"), ("details", "veines_sinuosite"),
+            ("details", "veines_graine")]),
+        ("Ancien mode « peau continue »", False, [
+            ("prepuce", "peau_continue"), ("prepuce", "longueur_peau")]),
+    ]),
+    ("Posture", "Érection, élévation, courbures et torsion (planche G)", [
+        ("Érection (physique)", True, [
+            ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
+            ("erection", "rapport_gland"), ("erection", "tonus"), ("erection", "souplesse_peau"),
+            ("erection", "plis_peau")]),
+        ("Orientation", True, [
+            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
+        ("Courbure latérale et torsion", True, [
+            ("posture", "courbure_laterale"), ("posture", "position_courbure_laterale"),
+            ("posture", "etendue_courbure_laterale"), ("posture", "torsion")]),
+    ]),
+    ("Scrotum", "Sac, testicules, tissu et socle pubien (planches H et I)", [
+        ("Sac", True, [
+            ("scrotum", "present"), ("scrotum", "largeur"), ("scrotum", "hauteur"), ("scrotum", "profondeur"),
+            ("scrotum", "col"), ("scrotum", "abaissement"), ("scrotum", "avancee"), ("scrotum", "relachement")]),
+        ("Testicules", True, [
+            ("scrotum", "testicule_longueur"), ("scrotum", "testicule_diametre"), ("scrotum", "ecartement"),
+            ("scrotum", "asymetrie"), ("scrotum", "sillon")]),
+        ("Peau et tissu", True, [
+            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("scrotum", "attache_verge"),
+            ("scrotum", "epaisseur_tissu"), ("scrotum", "contraction"), ("scrotum", "plenitude"),
+            ("scrotum", "rides")]),
+        ("Socle pubien", False, [
+            ("socle", "present"), ("socle", "rayon_raccord"), ("socle", "demi_largeur"),
+            ("socle", "hauteur_haut"), ("socle", "hauteur_bas"), ("socle", "epaisseur"),
+            ("socle", "bombement"), ("socle", "arrondi"), ("socle", "coussinet")]),
+    ]),
+    ("Interne", "Anatomie interne et finesse du maillage (planche J)", [
+        ("Enveloppes", True, [
+            ("anatomie", "epaisseur_peau"), ("anatomie", "epaisseur_buck"), ("anatomie", "albuginee_dorsale"),
+            ("anatomie", "albuginee_ventrale"), ("anatomie", "cloison"), ("anatomie", "uretre_largeur")]),
+        ("Corps érectiles", True, [
+            ("anatomie", "penetration_gland"), ("anatomie", "longueur_racines"), ("anatomie", "ecart_racines"),
+            ("anatomie", "bulbe_longueur"), ("anatomie", "bulbe_rayon")]),
+        ("Résolution du maillage", False, [
+            ("maillage", "resolution_angulaire"), ("maillage", "resolution_axiale"),
+            ("maillage", "resolution_scrotum")]),
+    ]),
+]
+
+
+def toutes_les_cles():
+    return [(g, c) for _, _, sections in ONGLETS for _, _, cles in sections for g, c in cles]
+
+
+def verifier():
+    """Chaque réglage de `parametres.py` est rangé une fois et une seule."""
+    rangees = toutes_les_cles()
+    attendues = [(g, m["nom"]) for g in P.GROUPES for m in P.definitions(g)]
+    manquantes = sorted(set(attendues) - set(rangees))
+    en_trop = sorted(set(rangees) - set(attendues))
+    doublons = sorted({k for k in rangees if rangees.count(k) > 1})
+    return manquantes, en_trop, doublons

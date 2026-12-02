@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# environnements virtuels
+.venv/
+venv/
+env/
+
+# outils
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.idea/
+.vscode/
+.claude/
+
+# données locales de l'utilisateur (préférences, journal, favoris personnels)
+config.ini
+journal.log
+favoris/
+
+# exports et rendus
+exports/
+*.stl
+*.obj
+*.mtl
+*.ply
+
+# système
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# fichiers personnels : jamais publiés
+prereglages/J.json
+prereglages/modele.json
+schema/
+docs/comparaisons/
+docs/*.pdf
+# images importées (références, captures) où qu'elles soient, sauf celles du README
+*.png
+*.jpg
+*.jpeg
+*.webp
+!docs/captures/*.png
