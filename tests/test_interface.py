@@ -136,7 +136,7 @@ def test_fichiers(fenetre):
 
 def test_endurance_memoire(fenetre):
     """300 modifications, dont des changements de résolution (acteurs recréés) : la mémoire reste stable."""
-    from tests.test_performance import memoire_processus_mo
+    from tests.memoire import memoire_privee_mo, tas_pilote_opengl_mo
     f, app, _ = fenetre
     rng = random.Random(9)
 
@@ -164,14 +164,17 @@ def test_endurance_memoire(fenetre):
         peau_unique._CACHE.clear()
         scrotum._CACHE.clear()
         gc.collect()
-        return memoire_processus_mo()
+        return memoire_privee_mo()
     # mise en route (tas, VTK, Numba) : sa taille varie d'une exécution à l'autre, ce n'est pas
     # une fuite ; on mesure ensuite la pente
     glisser(100)
     avant = sans_caches()
     glisser(300)
     apres = sans_caches()
-    print(f"\nInterface : mémoire {avant:.0f} -> {apres:.0f} Mo après 300 modifications")
+    # mémoire privée, sans le tas du pilote OpenGL : il grossit selon la charge de la carte
+    # graphique, pas selon le programme (voir tests/memoire.py)
+    print(f"\nInterface : mémoire {avant:.0f} -> {apres:.0f} Mo après 300 modifications "
+          f"(tas du pilote OpenGL, non compté : {tas_pilote_opengl_mo():.0f} Mo)")
     assert apres - avant < 150
 
 
