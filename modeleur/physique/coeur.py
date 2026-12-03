@@ -90,7 +90,7 @@ def _ressorts(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
 @wp.kernel
 def _ressorts_raides(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
                      a: wp.array(dtype=int), b: wp.array(dtype=int), l0: wp.array(dtype=float),
-                     compression: float, debut: int):
+                     compression: wp.array(dtype=float), debut: int):
     """Gauss-Seidel sur une couleur (aucun sommet partagé) : traction rigide, compression molle."""
     e = debut + wp.tid()
     i = a[e]
@@ -106,7 +106,7 @@ def _ressorts_raides(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
         return
     C = L - l0[e]
     if C < 0.0:
-        C = C * compression
+        C = C * compression[e]
     n = d * (C / (L * ws))
     x[i] = x[i] - n * wi
     x[j] = x[j] + n * wj
@@ -390,7 +390,8 @@ class Coeur:
     def definir_ressorts_raides(self, a, b, l0, compression=0.02, passes=6):
         """Ressorts inextensibles en traction (membrane), résolus en Gauss-Seidel par couleurs
         (coloration gloutonne des arêtes : deux ressorts d'une couleur ne partagent aucun sommet).
-        `compression` : part de l'écart corrigée par passe quand le ressort est comprimé."""
+        `compression` : part de l'écart corrigée par passe quand le ressort est comprimé (nombre
+        ou tableau par ressort)."""
         a, b = np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64)
         prises = np.zeros(self.n, dtype=np.int64)          # masque des couleurs prises par sommet
         couleur = np.empty(len(a), dtype=np.int64)
@@ -403,7 +404,8 @@ class Coeur:
         ordre = np.argsort(couleur, kind="stable")
         bornes = np.concatenate([[0], np.cumsum(np.bincount(couleur))])
         i = lambda t: wp.array(np.ascontiguousarray(t, dtype=np.int32), dtype=int, device=self.dev)  # noqa: E731
-        self.raides = (i(a[ordre]), i(b[ordre]), self._f(np.asarray(l0)[ordre]), float(compression),
+        self.raides = (i(a[ordre]), i(b[ordre]), self._f(np.asarray(l0)[ordre]),
+                       self._f(np.broadcast_to(np.asarray(compression, dtype=float), a.shape)[ordre]),
                        [(int(d), int(f - d)) for d, f in zip(bornes[:-1], bornes[1:]) if f > d], int(passes))
 
     def definir_pression(self, triangles, origine, gamma, part_volume, poids=None):

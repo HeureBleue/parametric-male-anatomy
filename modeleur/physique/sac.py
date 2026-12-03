@@ -46,6 +46,11 @@ PAS_FIBRE = 0.34              # cm : portée d'une fibre du dartos (≈ demi-lon
 RETRAIT_DARTOS = 0.45         # raccourcissement des fibres à contraction 1
 RAIDEUR_DARTOS = 2.0          # raideur des fibres, relative à la membrane
 RAYON_CORDON = 0.55           # cm
+ADHERENCE_COL = 0.002         # raideur du rappel de la peau du col, relative à la membrane
+COL_DEBUT, COL_FIN = 1.0, 3.5 # cm depuis la couture : le col (pas de pression, peau tenue)
+FLEXION_COL = 8.0             # la peau du col, doublée des enveloppes des cordons, plie moins
+LISSAGE_COL = 600             # passes de diffusion de la forme de départ du col
+LISSAGE_DEBUT, LISSAGE_FIN = 3.0, 6.0   # cm depuis la couture
 ANNEAUX_FIXES = 2
 BRUIT = 0.004                 # cm : amorce du flambage (déterministe)
 
@@ -144,7 +149,22 @@ def resimuler(piece, rv, p, suivi=None, pas=None):
 
 def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     from .coeur import Coeur
+    # La forme de départ (peau_unique.py) peut porter près du col une languette de peau coincée
+    # entre la tige et le sac ; la peau au repos en serait trop grande. On repart d'un col lissé
+    # (diffusion sur la grille, couture fixe, sans effet au-delà de LISSAGE_FIN).
+    X0 = X0.copy()
+    poids_l = (1.0 - F.rampe(dist[G], LISSAGE_DEBUT, LISSAGE_FIN))[..., None]
+    poids_l[:ANNEAUX_FIXES] = 0.0
+    g_ = X0[G]
+    for _ in range(LISSAGE_COL):
+        moy = 0.25 * (np.roll(g_, 1, axis=1) + np.roll(g_, -1, axis=1))
+        moy[1:-1] += 0.25 * (g_[:-2] + g_[2:])
+        moy[0] += 0.5 * g_[0]
+        moy[-1] += 0.25 * (g_[-2] + g_[-1])
+        g_ = g_ + 0.6 * poids_l * (moy - g_)
+    X0[G] = g_
     n = len(X0)
+    n_peau0 = n
     k = np.arange(N)
     kn = (k + 1) % N
     # ------------------------------------------------ ressorts
@@ -183,7 +203,10 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     Eh = MODULE * h
     D = MODULE * h**3 / 12.0                                   # rigidité de flexion (dyn·cm)
     k_t = np.where(typ == 0, Eh, np.where(typ == 1, CISAILLEMENT * Eh, D / pas**2))
-    k_c = np.where(typ == 0, COMPRESSION * Eh, np.where(typ == 1, CISAILLEMENT * COMPRESSION * Eh, D / pas**2))
+    col = 1.0 - F.rampe(0.5 * (dist[a] + dist[b]), COL_FIN, COL_FIN + 2.0)      # 1 au col, 0 plus bas
+    k_c = np.where(typ == 0, COMPRESSION * Eh, np.where(typ == 1, CISAILLEMENT * COMPRESSION * Eh * (1.0 - col),
+                                                        D / pas**2 * (1.0 + FLEXION_COL * col)))
+    k_t = np.where(typ == 2, k_t * (1.0 + FLEXION_COL * col), k_t)
 
     # ------------------------------------------------ fibres du dartos (le long du raphé)
     centre = np.asarray(piece.infos["centre"])
@@ -226,13 +249,27 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     else:
         i_rac = None
 
+    # ------------------------------------------------ col : la peau y est tenue aux tissus
+    # sous-jacents (dartos sur les enveloppes des cordons) : rappel souple vers sa position de
+    # départ, qui s'efface en descendant ; ce n'est pas un ballon libre
+    n_reel = n
+    i_a = np.nonzero((dist[:n_peau0] > 0.0) & (dist[:n_peau0] < COL_FIN))[0]
+    k_a = ADHERENCE_COL * Eh * (1.0 - F.rampe(dist[i_a], COL_DEBUT, COL_FIN))
+    X0 = np.concatenate([X0, X0[i_a]])
+    dist = np.concatenate([dist, np.zeros(len(i_a))])
+    a = np.concatenate([a, i_a])
+    b = np.concatenate([b, n + np.arange(len(i_a))])
+    l0 = np.concatenate([l0, np.zeros(len(i_a))])
+    k_t = np.concatenate([k_t, k_a])
+    k_c = np.concatenate([k_c, np.zeros(len(i_a))])
+    n += len(i_a)
+
     # ------------------------------------------------ masses, départ
     aire = pas**2
     w = np.full(n, 1.0 / MASSE_INERTE)
     w[G[:ANNEAUX_FIXES].ravel()] = 0.0
     w[i_pole] /= N / 6.0                                       # le pôle porte N ressorts
-    if i_rac is not None:
-        w[i_rac] = 0.0
+    w[n_peau0:] = 0.0                                          # racine de la cloison, ancres du col
     g_rel = np.full(n, DENSITE * h * aire / MASSE_INERTE)
     X = X0.copy()
     bruit = np.random.default_rng(7).normal(0.0, BRUIT, size=(n, 3))
@@ -242,7 +279,10 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     coeur.repos.assign(np.ascontiguousarray(X0, dtype=np.float32))
     raide = np.zeros(len(a), dtype=bool)
     raide[:len(typ)] = (typ == 0) & (a[:len(typ)] != i_pole) & (b[:len(typ)] != i_pole)
-    coeur.definir_ressorts_raides(a[raide], b[raide], l0[raide], compression=COMPRESSION / 6.0)
+    # col : la peau, épaisse, absorbe un surplus dans son plan (micro-plis) au lieu de faire un
+    # rouleau : aucune résistance à la compression près de la couture, normale plus bas
+    comp = (COMPRESSION / 6.0) * F.rampe(0.5 * (dist[a[raide]] + dist[b[raide]]), COL_FIN, COL_FIN + 2.0)
+    coeur.definir_ressorts_raides(a[raide], b[raide], l0[raide], compression=comp)
     coeur.definir_ressorts(a[~raide], b[~raide], l0[~raide], k_t[~raide], k_c[~raide])
 
     # ------------------------------------------------ contenu : poche remplie, plus lourde en bas
@@ -251,7 +291,7 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
         np.stack([G[:-1, k], G[1:, kn], G[1:, k]], -1).reshape(-1, 3),
         np.stack([G[-1, k], G[-1, kn], np.full(N, i_pole)], -1)])
     coeur.definir_pression(tri, X0[G[0]].mean(axis=0), POIDS_CONTENU * (0.4 + sc.plenitude),
-                           VOLUME + 0.3 * sc.plenitude, poids=F.rampe(dist, 0.3, 1.5))
+                           VOLUME + 0.3 * sc.plenitude, poids=F.rampe(dist, COL_DEBUT, COL_FIN))
     n_peau = N + (K - 1) * N + 1
 
     # ------------------------------------------------ testicules et cordons
@@ -264,10 +304,11 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     # ------------------------------------------------ obstacle : verge, pubis, cuisses
     corps = rv.piece
     marge = (0.5 * h + 0.02) * F.rampe(dist, 0.35, 1.2)
-    if i_rac is not None:
-        marge[i_rac] = 0.0
+    marge[n_peau0:] = 0.0
     coeur.definir_obstacle(corps.points, corps.tous_triangles(), marge, frottement=0.5)
-    coeur.definir_contact_soi(rayon=0.45 * pas, ecart_repos=2.6 * pas)
+    # deux nappes de peau restent écartées de l'épaisseur de la peau (rayon = demi-épaisseur) ;
+    # les voisines sur la peau (moins de 2,5 épaisseurs au repos) ne comptent pas
+    coeur.definir_contact_soi(rayon=0.5 * h, ecart_repos=max(2.5 * h, 2.6 * pas))
     # testicules d'abord sortis de l'obstacle (l'ancien modèle les laissait déborder dans la base
     # de la verge) ; la longueur des cordons est celle de cette position
     from .coeur import _sphere
