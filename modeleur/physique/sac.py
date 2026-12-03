@@ -39,10 +39,12 @@ COMPRESSION = 0.12            # raideur relative de la membrane en compression
 CISAILLEMENT = 0.35           # raideur relative des diagonales
 MASSE_TESTICULE = 20.0        # g
 MASSE_INERTE = 0.2            # g par particule (convergence ; sans effet sur l'équilibre)
-EXCES_PEAU = 0.10             # allongement de repos de la peau lâche (dartos relâché)
+POIDS_CONTENU = 500.0         # dyn/cm³ : poids volumique du contenu porté par la peau (plénitude 0,6)
+VOLUME = 0.93                 # volume du sac / volume de la forme de départ (plénitude 0)
+EXCES_PEAU = 0.0              # allongement de repos de la peau lâche (dartos relâché)
 PAS_FIBRE = 0.34              # cm : portée d'une fibre du dartos (≈ demi-longueur d'onde des rides)
-RETRAIT_DARTOS = 0.30         # raccourcissement des fibres à contraction 1
-RAIDEUR_DARTOS = 0.25         # raideur des fibres, relative à la membrane
+RETRAIT_DARTOS = 0.45         # raccourcissement des fibres à contraction 1
+RAIDEUR_DARTOS = 2.0          # raideur des fibres, relative à la membrane
 RAYON_CORDON = 0.55           # cm
 ANNEAUX_FIXES = 2
 BRUIT = 0.004                 # cm : amorce du flambage (déterministe)
@@ -184,11 +186,32 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
     k_t = np.concatenate([k_t, k_f])
     k_c = np.concatenate([k_c, np.zeros(len(i_f))])
 
+    # ------------------------------------------------ cloison médiane : le raphé est retenu
+    # vers la racine (le sillon entre les deux lobes vient de cette attache, pas d'un motif)
+    racine = X0[G[0]].mean(axis=0)
+    i_r = np.nonzero((np.abs(X0[:, 0]) < 0.75 * pas) & (dist > 1.5))[0]
+    if len(i_r) and sc.sillon > 0:
+        # particule fixe ajoutée à la racine
+        X0 = np.concatenate([X0, racine[None]])
+        dist = np.concatenate([dist, [0.0]])
+        i_rac = n
+        n += 1
+        d_r = np.linalg.norm(X0[i_r] - racine, axis=1)
+        a = np.concatenate([a, i_r])
+        b = np.concatenate([b, np.full(len(i_r), i_rac)])
+        l0 = np.concatenate([l0, d_r * (1.0 - 0.07 * sc.sillon)])
+        k_t = np.concatenate([k_t, np.full(len(i_r), 0.5 * Eh)])
+        k_c = np.concatenate([k_c, np.zeros(len(i_r))])
+    else:
+        i_rac = None
+
     # ------------------------------------------------ masses, départ
     aire = pas**2
     w = np.full(n, 1.0 / MASSE_INERTE)
     w[G[:ANNEAUX_FIXES].ravel()] = 0.0
     w[i_pole] /= N / 6.0                                       # le pôle porte N ressorts
+    if i_rac is not None:
+        w[i_rac] = 0.0
     g_rel = np.full(n, DENSITE * h * aire / MASSE_INERTE)
     X = X0.copy()
     bruit = np.random.default_rng(7).normal(0.0, BRUIT, size=(n, 3))
@@ -201,6 +224,15 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
     coeur.definir_ressorts_raides(a[raide], b[raide], l0[raide], compression=COMPRESSION / 6.0)
     coeur.definir_ressorts(a[~raide], b[~raide], l0[~raide], k_t[~raide], k_c[~raide])
 
+    # ------------------------------------------------ contenu : poche remplie, plus lourde en bas
+    tri = np.concatenate([
+        np.stack([G[:-1, k], G[:-1, kn], G[1:, kn]], -1).reshape(-1, 3),
+        np.stack([G[:-1, k], G[1:, kn], G[1:, k]], -1).reshape(-1, 3),
+        np.stack([G[-1, k], G[-1, kn], np.full(N, i_pole)], -1)])
+    coeur.definir_pression(tri, X0[G[0]].mean(axis=0), POIDS_CONTENU * (0.4 + sc.plenitude),
+                           VOLUME + 0.3 * sc.plenitude, poids=F.rampe(dist, 0.3, 1.5))
+    n_peau = N + (K - 1) * N + 1
+
     # ------------------------------------------------ testicules et cordons
     C0 = np.asarray(piece.infos["testicules"], dtype=float)
     R = np.asarray(piece.infos["rotation"], dtype=float)
@@ -211,7 +243,9 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
     # ------------------------------------------------ obstacle : verge, pubis, cuisses
     corps = rv.piece
     marge = (0.5 * h + 0.02) * F.rampe(dist, 0.35, 1.2)
-    coeur.definir_obstacle(corps.points, corps.tous_triangles(), marge)
+    if i_rac is not None:
+        marge[i_rac] = 0.0
+    coeur.definir_obstacle(corps.points, corps.tous_triangles(), marge, frottement=0.5)
     coeur.definir_contact_soi(rayon=0.45 * pas, ecart_repos=2.6 * pas)
     # testicules d'abord sortis de l'obstacle (l'ancien modèle les laissait déborder dans la base
     # de la verge) ; la longueur des cordons est celle de cette position
@@ -236,6 +270,18 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
                         septum=0.42 * sc.testicule_diametre + 0.08, rayon_cordon=RAYON_CORDON,
                         marge_obstacle=marge_corps, cordon_actif=F.rampe(dist, 1.2, 2.5))
 
-    X, C, fait, vmax = coeur.resoudre(pas=6000, seuil=0.05, amorti=0.992, suivi=suivi)
-    resume = {"pas": fait, "vitesse": vmax, "particules": n, "ressorts": len(a), "appareil": coeur.dev}
+    X, C, fait, vmax = coeur.resoudre(pas=6000, seuil=0.5, amorti=0.992, suivi=suivi)
+    X = X[:n_peau]
+    # calotte du pôle : les anneaux resserrés (ressorts à saut) sont lissés, le pôle au milieu
+    cal = np.nonzero(saut > 1)[0]
+    if len(cal):
+        r0 = max(int(cal.min()), ANNEAUX_FIXES + 1)
+        for _ in range(12):
+            g_ = X[G[r0 - 1:]]
+            moy = 0.25 * (np.roll(g_[1:-1], 1, axis=1) + np.roll(g_[1:-1], -1, axis=1) + g_[:-2] + g_[2:])
+            X[G[r0:-1]] = 0.5 * X[G[r0:-1]] + 0.5 * moy
+            X[i_pole] = X[G[-1]].mean(axis=0) + (X[G[-1]].mean(axis=0) - X[G[-2]].mean(axis=0)) * 0.6
+            X[G[-1]] = 0.5 * X[G[-1]] + 0.25 * (X[G[-2]] + X[i_pole])
+    resume = {"volume": coeur.pression["dernier"], "volume_cible": coeur.pression["cible"],
+              "p0": coeur.pression["p0"], "pas": fait, "vitesse": vmax, "particules": n, "ressorts": len(a), "appareil": coeur.dev}
     return X, C, resume

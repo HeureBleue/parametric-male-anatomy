@@ -186,10 +186,12 @@ def _contact_obstacle(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
     n = wp.mesh_eval_face_normal(maillage, q.face)
     if L > 1.0e-5:
         n = d * (q.sign / L)
-    p = p + n * (marge[i] - dist)
+    p = p + n * wp.min(marge[i] - dist, 0.05)          # sortie progressive (pas d'éjection)
+    # au contact, le mouvement du pas est freiné (frottement et amortissement) : dans un coin
+    # rentrant, le point le plus proche change de face d'un pas à l'autre
     g = p - x_avant[i]
-    gt = g - n * wp.dot(g, n)
-    x[i] = p - gt * frottement
+    gn = wp.dot(g, n)
+    x[i] = x_avant[i] + n * wp.max(gn, 0.0) + (g - n * gn) * (1.0 - frottement)
 
 
 @wp.kernel
@@ -278,6 +280,37 @@ def _corps(c: wp.array(dtype=wp.vec3), vc: wp.array(dtype=wp.vec3),
 
 
 @wp.kernel
+def _aires(x: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.vec3i), origine: wp.vec3,
+           nA: wp.array(dtype=wp.vec3), volume: wp.array(dtype=float)):
+    """Vecteur aire de chaque sommet (somme des tiers d'aire orientée de ses triangles) et volume."""
+    t = wp.tid()
+    i = tri[t][0]
+    j = tri[t][1]
+    k = tri[t][2]
+    c = wp.cross(x[j] - x[i], x[k] - x[i]) / 6.0
+    wp.atomic_add(nA, i, c)
+    wp.atomic_add(nA, j, c)
+    wp.atomic_add(nA, k, c)
+    wp.atomic_add(volume, 0, wp.dot(x[i] - origine, wp.cross(x[j] - origine, x[k] - origine)) / 6.0)
+
+
+@wp.kernel
+def _pression(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), nA: wp.array(dtype=wp.vec3),
+              poids: wp.array(dtype=float), p0: float, gamma: float, bas: wp.vec3, origine: wp.vec3,
+              dt: float, pas_max: float):
+    """Contenu du sac : pression p0 + γ·profondeur (plus lourd en bas), le long de la normale."""
+    i = wp.tid()
+    if w[i] > 0.0:
+        p = wp.max(p0 + gamma * wp.dot(x[i] - origine, bas), 0.0) * poids[i]
+        d = nA[i] * (p * w[i] * dt * dt)
+        n = wp.length(d)
+        if n > pas_max:
+            d = d * (pas_max / n)
+        x[i] = x[i] + d
+    nA[i] = wp.vec3(0.0, 0.0, 0.0)
+
+
+@wp.kernel
 def _distance(maillage: wp.uint64, P: wp.array(dtype=wp.vec3), portee: float,
               d: wp.array(dtype=float), nrm: wp.array(dtype=wp.vec3)):
     i = wp.tid()
@@ -321,6 +354,7 @@ class Coeur:
         self.vmax = wp.zeros(1, dtype=float, device=self.dev)
         self.ressorts = None
         self.raides = None
+        self.pression = None
         self.diviseur = 1.0
         self.corps = None
         self.obstacle = None
@@ -354,6 +388,25 @@ class Coeur:
         i = lambda t: wp.array(np.ascontiguousarray(t, dtype=np.int32), dtype=int, device=self.dev)  # noqa: E731
         self.raides = (i(a[ordre]), i(b[ordre]), self._f(np.asarray(l0)[ordre]), float(compression),
                        [(int(d), int(f - d)) for d, f in zip(bornes[:-1], bornes[1:]) if f > d], int(passes))
+
+    def definir_pression(self, triangles, origine, gamma, part_volume, poids=None):
+        """Membrane remplie : le volume (compté depuis `origine`, point fixe) tend vers
+        `part_volume` × volume de départ ; `gamma` (dyn/cm³) : poids volumique du contenu."""
+        T = np.ascontiguousarray(triangles, dtype=np.int32)
+        X = self.x.numpy().astype(float)
+        o = np.asarray(origine, dtype=float)
+        V = float(np.einsum("ij,ij->i", X[T[:, 0]] - o, np.cross(X[T[:, 1]] - o, X[T[:, 2]] - o)).sum() / 6.0)
+        if V < 0:                                           # normales vers l'extérieur
+            T, V = np.ascontiguousarray(T[:, ::-1]), -V
+        gn = np.array([self.g[0], self.g[1], self.g[2]], dtype=float)
+        bas = gn / max(np.linalg.norm(gn), 1e-9)
+        self.pression = dict(
+            tri=wp.array(T, dtype=wp.vec3i, device=self.dev), origine=wp.vec3(*o.tolist()),
+            bas=wp.vec3(*bas.tolist()), gamma=float(gamma), cible=V * float(part_volume), p0=0.0,
+            nA=wp.zeros(self.n, dtype=wp.vec3, device=self.dev),
+            volume=wp.zeros(1, dtype=float, device=self.dev),
+            poids=self._f(np.ones(self.n) if poids is None else poids), depart=V,
+            gain=400.0, p_max=4.0e4, dernier=V)
 
     def definir_corps(self, centres, rotations, demi_axes, masses, ancres, poles, longueurs_cordon,
                       septum=0.0, rayon_cordon=0.0, marge=0.0,
@@ -419,6 +472,16 @@ class Coeur:
                 for _ in range(passes):
                     for debut, nb in couleurs:
                         wp.launch(_ressorts_raides, nb, [self.x, self.w, a, b, l0, comp, debut], device=dev)
+            if self.pression:
+                q = self.pression
+                q["volume"].zero_()
+                wp.launch(_aires, len(q["tri"]), [self.x, q["tri"], q["origine"], q["nA"], q["volume"]], device=dev)
+                wp.launch(_pression, self.n, [self.x, self.w, q["nA"], q["poids"], q["p0"], q["gamma"], q["bas"],
+                                              q["origine"], dt, pas_max], device=dev)
+                if fait % 20 == 0:                          # p0 asservi au volume cible
+                    V = float(q["volume"].numpy()[0])
+                    q["p0"] = float(np.clip(q["p0"] + q["gain"] * (q["cible"] - V) / q["cible"], -q["p_max"], q["p_max"]))
+                    q["dernier"] = V
             if self.soi:
                 s = self.soi
                 if (fait - 1) % s["periode"] == 0:
