@@ -497,7 +497,7 @@ def construire_verge(p) -> ResultatVerge:
     axe, rq = construire_axe(p.posture, L, a_ferme + 0.5, r_base,
                              flexion=(a_p, ax.longueur_proximale, ax.longueur_intermediaire,
                                       ax.flexion_proximale, ax.flexion_distale),
-                             tangage=getattr(p, "_tangage", None))
+                             tangage=getattr(p, "_tangage", None), lacet=getattr(p, "_lacet", None))
     remarques += rq
     X = axe.balayer(Ar.T, Rr.T, phi[None, :])
     if g.abaissement_apical:

@@ -202,9 +202,11 @@ def _sections(p, s, ventral=False):
     return b, a
 
 
-def appliquer_erection(p, sac=None):
+def appliquer_erection(p, sac=None, contact3d=None, pesanteur=None, depart=None):
     """Renvoie (paramètres apparents, EtatErection). À 100 %, les paramètres sont rendus tels quels.
-    `sac` : silhouette du scrotum simulé (couplage.Silhouette) ; sinon une ellipse estimée."""
+    `sac` : silhouette du scrotum simulé (couplage.Silhouette) ; sinon une ellipse estimée.
+    `contact3d` (physique.tige.Contact) et `pesanteur` (cm/s², repère du modèle) : la tige est
+    alors une poutre en trois dimensions contre les vrais obstacles (cœur physique)."""
     er = p.erection
     taux = float(er.taux)
     P = pression(taux)
@@ -322,6 +324,20 @@ def appliquer_erection(p, sac=None):
     u_repos = lock * u_repos1
     rayons = _sections(q, me, ventral=True)[0] / 100.0     # face ventrale tournée vers le sac
     u = _poutre(he, m_e, EI_e, k0_e, u_repos, kmax_e, sac if sac is not None else obstacle, rayons)
+    psi = None
+    increments = None
+    if contact3d is not None:
+        from ..physique.tige import equilibre
+        c_e = np.concatenate([[k0_e], EI_e[1:] / he[1:]])
+        hk = he * kmax_e
+        hk[0] = np.inf
+        soude = rampe(np.cumsum(he) - 0.5 * he, S_SOUDURE, S_SOUDURE + 0.01)
+        g3 = np.array([0.0, -G, 0.0]) if pesanteur is None else np.asarray(pesanteur, float) / 100.0
+        u, q_lacet = equilibre(he, m_e, c_e, u_repos, hk, _sections(q, me)[1] / 100.0, rayons, g3,
+                               contact3d, soude, u0=u if depart is None else depart[0],
+                               q0=None if depart is None else depart[1])
+        psi = np.cumsum(q_lacet)
+        increments = (u, q_lacet)
     th = np.cumsum(u)
     # Le profil des paramètres (raccord d'élévation compris) plus l'écart de la poutre à son
     # équilibre de 100 % ; l'écart s'installe sur une longueur de raccord au moins égale à
@@ -341,7 +357,10 @@ def appliquer_erection(p, sac=None):
     po.azimut *= lock
     po.courbure_laterale *= lock
     q._tangage = (s_prof, t_prof)
+    if psi is not None:
+        q._lacet = (s_prof, np.interp(s_prof, me, psi) * rampe(s_prof, 0.0, s_rac))
     etat = EtatErection(taux, P, Ps, float(rig), lock,
                         echelles={"sections": s_r.tolist(), "longueurs": s_a.tolist(), "gland": s_g},
                         profil=(s_prof, t_prof))
+    etat.increments = increments      # départ de la passe suivante du couplage (même bassin)
     return q, etat

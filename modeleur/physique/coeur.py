@@ -334,6 +334,23 @@ def _sphere(n):
     return np.column_stack([r * np.cos(t), r * np.sin(t), z])
 
 
+class Distance:
+    """Distance signée à un maillage triangulé fermé (positive dehors) et normale sortante."""
+
+    def __init__(self, points, triangles):
+        self.dev = appareil()
+        self.maillage = wp.Mesh(
+            points=wp.array(np.ascontiguousarray(points, dtype=np.float32), dtype=wp.vec3, device=self.dev),
+            indices=wp.array(np.ascontiguousarray(triangles, dtype=np.int32).ravel(), dtype=int, device=self.dev))
+
+    def distance(self, X, portee=50.0):
+        P = wp.array(np.ascontiguousarray(X, dtype=np.float32), dtype=wp.vec3, device=self.dev)
+        d = wp.zeros(len(X), dtype=float, device=self.dev)
+        nrm = wp.zeros(len(X), dtype=wp.vec3, device=self.dev)
+        wp.launch(_distance, len(X), [self.maillage.id, P, float(portee), d, nrm], device=self.dev)
+        return d.numpy().astype(float), nrm.numpy().astype(float)
+
+
 # =========================================================================== scène
 class Coeur:
     """Scène à résoudre. Tous les tableaux d'entrée sont NumPy (cm, g, s)."""

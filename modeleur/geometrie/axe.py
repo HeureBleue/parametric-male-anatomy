@@ -191,7 +191,7 @@ def flexion_sagittale(s, a_p, L_p, L_i, theta_p, theta_d):
     return np.where(s <= a_p, 0.0, np.where(s >= a_d, tp + td, phi))
 
 
-def construire_axe(posture, longueur, s_max, rayon_base, n=4096, flexion=None, tangage=None):
+def construire_axe(posture, longueur, s_max, rayon_base, n=4096, flexion=None, tangage=None, lacet=None):
     """Construit l'axe et renvoie (axe, remarques).
 
     `rayon_base` sert à allonger le redressement s'il serait plus serré que le rayon
@@ -227,6 +227,8 @@ def construire_axe(posture, longueur, s_max, rayon_base, n=4096, flexion=None, t
             p = p + flexion_sagittale(s, *flexion)
     y = beta * r + np.radians(posture.courbure_laterale) * repartition(
         s, L, posture.position_courbure_laterale, posture.etendue_courbure_laterale)
+    if lacet is not None:                # écart latéral de la tige à l'équilibre (physique/tige.py)
+        y = y + np.interp(s, lacet[0], lacet[1])
     p = np.clip(p, -np.radians(175), np.radians(175))
 
     dy = np.gradient(y, s)

@@ -60,7 +60,11 @@ def construire_modele(p, apercu=False) -> Modele:
     p0 = p
     physique = p.prepuce.present and p.prepuce.physique
     p, etat = appliquer_erection(p)        # paramètres apparents au taux d'érection demandé
-    if p0.erection.couplage and p0.scrotum.present and abs(etat.taux - 100.0) > 1e-9:
+    sc0 = p0.scrotum
+    if (sc0.present and sc0.physique and sc0.peau_unique and sc0.coeur and not apercu
+            and abs(etat.taux - 100.0) > 1e-9):
+        p, etat = _coupler_coeur(p0, p, etat)
+    elif p0.erection.couplage and p0.scrotum.present and abs(etat.taux - 100.0) > 1e-9:
         p, etat = _coupler(p0, p, etat, apercu)
     if physique:                           # le corps d'abord, sans prépuce ; la peau ensuite
         p = p.copie()
@@ -73,7 +77,7 @@ def construire_modele(p, apercu=False) -> Modele:
     if p.scrotum.present:
         pieces["scrotum"] = construire_scrotum(p, rv.infos, apercu=apercu)
         if p.scrotum.peau_unique:
-            coeur = p.scrotum.coeur and not apercu
+            coeur = p.scrotum.coeur and p.scrotum.physique and not apercu
             q = p
             if coeur:                      # les rides viendront de la physique, pas d'un motif
                 q = p.copie()
@@ -83,6 +87,7 @@ def construire_modele(p, apercu=False) -> Modele:
                 try:
                     from ..physique.sac import resimuler
                     resimuler(nappe, rv, p)
+                    rv.infos["coeur_tige"] = getattr(etat, "coeur", None)
                 except (ImportError, FloatingPointError, RuntimeError) as erreur:
                     rv.remarques.append(tr("Cœur physique indisponible, ancien scrotum affiché. {erreur}",
                                            erreur=erreur))
@@ -131,6 +136,59 @@ def _prepuce_physique(p0, rv, etat, piece):
     PP.ajouter(piece, P, quads, muq, PREPUCE)
 
 
+def _coupler_coeur(p0, p, etat):
+    """Cœur physique : la tige (poutre 3D, pesanteur de la posture) et la peau du sac simulée
+    s'accordent. À chaque passe : verge → sac contre cette verge → poutre contre ce sac, le
+    pubis et les cuisses. On s'arrête quand l'axe ne bouge plus ; les paramètres rendus sont
+    ceux de la dernière verge construite (la passe finale reprend alors tout du cache)."""
+    from ..physique.coeur import Distance
+    from ..physique.sac import pesanteur, resimuler, surface_fermee
+    from ..physique.tige import Contact
+    from .couplage import ecart_axes
+    from .scrotum import Paroi
+    g = pesanteur(p0.posture)
+    passes = []
+    for k in range(PASSES_COEUR):
+        rv = construire_verge(p)
+        simuler_peau(rv.piece, rv.infos, etat, p)
+        q = p.copie()
+        q.scrotum.rides = 0.0
+        nappe = construire_peau_unique(rv, construire_scrotum(p, rv.infos), q)
+        resimuler(nappe, rv, p, pas=None if k == PASSES_COEUR - 1 else 1500)
+        contact = Contact(Distance(*surface_fermee(nappe)), Paroi(rv.infos))
+        p_n, etat_n = appliquer_erection(p0, contact3d=contact, pesanteur=g,
+                                         depart=getattr(etat, "increments", None))
+        ecart = max(ecart_axes(etat, etat_n), _ecart_lacet(p, p_n))
+        passes.append(round(float(ecart), 4))
+        etat.coeur = {"passes": passes}
+        if ecart < ACCORD_COEUR:
+            return p, etat
+        if k > 0:
+            # sous-relaxation : l'axe avance à mi-chemin (sinon tige et sac échangent leur place
+            # d'une passe à l'autre quand plusieurs positions d'appui sont possibles)
+            sp, tp = etat_n.profil
+            t = 0.5 * (tp + np.interp(sp, *etat.profil))
+            p_n._tangage = etat_n.profil = (sp, t)
+            ln, lo = getattr(p_n, "_lacet", None), getattr(p, "_lacet", None)
+            if ln is not None:
+                p_n._lacet = (ln[0], 0.5 * (ln[1] + (0.0 if lo is None else np.interp(ln[0], *lo))))
+        p, etat = p_n, etat_n
+    etat.coeur = {"passes": passes}
+    return p, etat
+
+
+def _ecart_lacet(pa, pb):
+    la, lb = getattr(pa, "_lacet", None), getattr(pb, "_lacet", None)
+    if la is None and lb is None:
+        return 0.0
+    s = (la or lb)[0]
+    ya = np.zeros_like(s) if la is None else np.interp(s, la[0], la[1])
+    yb = np.zeros_like(s) if lb is None else np.interp(s, lb[0], lb[1])
+    return float(np.max(np.abs(ya - yb)))
+
+
+PASSES_COEUR = 6
+ACCORD_COEUR = 0.03    # rad (≈ 1,7°)
 PASSES_COUPLAGE = 4
 ACCORD = 0.01          # rad : l'axe ne bouge plus d'une passe à l'autre
 FONDU_COUPLAGE = (100.0, 90.0)   # % : la forme à 100 % est celle des paramètres (équilibrée contre

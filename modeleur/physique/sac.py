@@ -62,6 +62,27 @@ def pesanteur(posture) -> np.ndarray:
     return PESANTEUR * g
 
 
+def surface_fermee(piece):
+    """Poche de la nappe « peau unique » fermée par un couvercle à la couture : (points,
+    triangles orientés vers l'extérieur). Sert d'obstacle à la tige (distance signée)."""
+    pu = piece.infos["peau_unique"]
+    base, K, N = pu["debut_poche"], pu["anneaux"], pu["boucle"]
+    X = np.concatenate([piece.points[np.asarray(pu["sommets_boucle"])],
+                        piece.points[base:base + (K - 1) * N + 1]])
+    X = np.concatenate([X, X[:N].mean(axis=0)[None]])
+    G = np.arange(K * N).reshape(K, N)
+    i_pole, i_cap = K * N, K * N + 1
+    k = np.arange(N)
+    kn = (k + 1) % N
+    T = np.concatenate([
+        np.stack([G[:-1, k], G[:-1, kn], G[1:, kn]], -1).reshape(-1, 3),
+        np.stack([G[:-1, k], G[1:, kn], G[1:, k]], -1).reshape(-1, 3),
+        np.stack([G[-1, k], G[-1, kn], np.full(N, i_pole)], -1),
+        np.stack([G[0, kn], G[0, k], np.full(N, i_cap)], -1)])
+    V = np.einsum("ij,ij->i", X[T[:, 0]], np.cross(X[T[:, 1]], X[T[:, 2]])).sum()
+    return X, (T if V > 0 else T[:, ::-1])
+
+
 def _ancres(sc, sac_infos):
     """Anneaux inguinaux (mêmes positions que scrotum.Simulation)."""
     from ..geometrie.scrotum import _geometrie_lobes, _rotation_testicule
@@ -73,7 +94,7 @@ def _ancres(sc, sac_infos):
     return np.array([[+cx * 0.8, haut, -0.6], [-cx * 0.8, haut, -0.6]]), pole
 
 
-def resimuler(piece, rv, p, suivi=None):
+def resimuler(piece, rv, p, suivi=None, pas=None):
     """Remplace la poche de `piece` (en place) par son équilibre physique. Renvoie un résumé."""
     from .coeur import Coeur
     sc = p.scrotum
@@ -102,12 +123,12 @@ def resimuler(piece, rv, p, suivi=None):
     g = pesanteur(p.posture)
     for a_ in (X0, rv.piece.points, np.asarray(piece.infos["testicules"]), g):
         cle.update(np.ascontiguousarray(a_).tobytes())
-    cle.update(repr(astuple(sc)).encode())
+    cle.update(repr((astuple(sc), pas)).encode())
     cle = cle.digest()
     if cle in _CACHE:
         X, C, resume = _CACHE[cle]
     else:
-        X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi)
+        X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas or 6000)
         _CACHE[cle] = (X, C, resume)
     pts = X_piece.copy()
     pts[base:base + n_p] = X[N:]
@@ -121,7 +142,7 @@ def resimuler(piece, rv, p, suivi=None):
     return resume
 
 
-def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
+def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     from .coeur import Coeur
     n = len(X0)
     k = np.arange(N)
@@ -270,7 +291,7 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
                         septum=0.42 * sc.testicule_diametre + 0.08, rayon_cordon=RAYON_CORDON,
                         marge_obstacle=marge_corps, cordon_actif=F.rampe(dist, 1.2, 2.5))
 
-    X, C, fait, vmax = coeur.resoudre(pas=6000, seuil=0.5, amorti=0.992, suivi=suivi)
+    X, C, fait, vmax = coeur.resoudre(pas=pas_max, seuil=0.5, amorti=0.992, suivi=suivi)
     X = X[:n_peau]
     # calotte du pôle : les anneaux resserrés (ressorts à saut) sont lissés, le pôle au milieu
     cal = np.nonzero(saut > 1)[0]
