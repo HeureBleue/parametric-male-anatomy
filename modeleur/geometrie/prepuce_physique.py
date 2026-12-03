@@ -507,6 +507,157 @@ def maillage(X, ep, muq, phi, axe):
     return Pw, quads, np.repeat(m, nphi)
 
 
+def _quadrangles_en_contact(points, cellules, triangles_corps, index, centres, rayons):
+    """Test exact des triangles après élimination par sphères, boîtes puis plans."""
+    from vtkmodules.vtkCommonDataModel import vtkTriangle
+
+    q = points[cellules]
+    milieu = q.mean(axis=1)
+    rayon = np.linalg.norm(q - milieu[:, None], axis=2).max(axis=1)
+    # Chaque paire dont les sphères englobantes se touchent est dans cette liste.
+    voisins = index.query_ball_point(milieu, rayon + rayons.max())
+    tailles = np.fromiter(map(len, voisins), dtype=np.intp, count=len(q))
+    if not tailles.any():
+        return np.empty(0, dtype=np.intp)
+    a = np.repeat(np.arange(len(q)), tailles)
+    b = np.concatenate(voisins).astype(np.intp)
+    proche = np.sum((milieu[a] - centres[b])**2, axis=1) <= (rayon[a] + rayons[b])**2
+    a, b = a[proche], b[proche]
+    bas, haut = triangles_corps.min(axis=1), triangles_corps.max(axis=1)
+    boite = ((q.min(axis=1)[a] <= haut[b]) & (q.max(axis=1)[a] >= bas[b])).all(axis=1)
+    a, b = a[boite], b[boite]
+    t = triangles_corps[b]
+    normales = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    cotes = np.einsum("ijk,ik->ij", q[a] - t[:, :1], normales)
+    coupe = (cotes.min(axis=1) <= 0) & (cotes.max(axis=1) >= 0)
+    touches = set()
+    for i, j in zip(a[coupe], b[coupe]):
+        if i in touches:
+            continue
+        s = q[i]
+        # Les quatre triplets couvrent les deux découpages possibles de la face.
+        for k in ((0, 1, 2), (0, 2, 3), (0, 1, 3), (1, 2, 3)):
+            if vtkTriangle.TrianglesIntersect(s[k[0]], s[k[1]], s[k[2]], *triangles_corps[j]):
+                touches.add(i)
+                break
+    return np.array(sorted(touches), dtype=np.intp)
+
+
+def corriger_contact_distal(P, quads, X, debut, corps):
+    """Projette le manchon épaissi hors de la surface triangulée du gland, en repère monde.
+
+    Les deux faces d'un même élément reçoivent la même translation afin de conserver
+    son épaisseur. Les trois rangées enfouies à chaque attache restent en place.
+    """
+    libre = X[:, :, 2] >= debut
+    libre[:3] = False
+    libre[-3:] = False
+    indices = np.flatnonzero(libre)
+    if not indices.size:
+        return
+
+    from scipy.spatial import cKDTree
+    import pyvista as pv
+    from vtkmodules.vtkFiltersCore import vtkImplicitPolyDataDistance
+    from vtkmodules.vtkFiltersGeneral import vtkSampleImplicitFunctionFilter
+
+    triangles_corps = corps.tous_triangles()
+    surface = pv.PolyData.from_regular_faces(corps.points, triangles_corps)
+    distance = vtkImplicitPolyDataDistance()
+    distance.SetInput(surface)
+    sonde = vtkSampleImplicitFunctionFilter()
+    sonde.SetImplicitFunction(distance)
+    sonde.ComputeGradientsOn()
+
+    nt, nphi = libre.shape
+    face, retour = P.reshape(2, nt, nphi, 3)
+    fond = retour[::-1]
+    milieu = (face[libre] + fond[libre]) / 2
+    voisinage = cKDTree(milieu)
+    epaisseur = np.linalg.norm(face[libre] - fond[libre], axis=1)
+    portee = max(float(np.percentile(epaisseur, 90)) * 2, 0.1)
+
+    def soulever(i, j, delta):
+        # Étendre le déplacement aux couches voisines du même pli : un feuillet poussé
+        # vers le gland ne doit pas ressortir à travers celui qui le recouvre.
+        sources = np.searchsorted(indices, i * nphi + j)
+        amplitude = np.linalg.norm(delta, axis=1)
+        transition = max(0.15, 4 * amplitude.max())
+        liens = cKDTree(milieu[sources]).sparse_distance_matrix(
+            voisinage, portee + transition, output_type="coo_matrix")
+        poids = 1 - F.transition(np.clip((liens.data - portee) / transition, 0, 1))
+        hauteur = poids * amplitude[liens.row]
+        # L'amplitude maximale réduit la marche au bord du contact. Les directions
+        # voisines sont moyennées pour suivre la courbure de la pointe.
+        cibles, inverse = np.unique(liens.col, return_inverse=True)
+        maximum = np.zeros(len(cibles))
+        np.maximum.at(maximum, inverse, hauteur)
+        poids *= hauteur**3
+        vecteurs = np.stack([np.bincount(inverse, weights=poids * delta[liens.row, k])
+                             for k in range(3)], axis=1)
+        vecteurs *= (maximum / np.maximum(np.linalg.norm(vecteurs, axis=1), 1e-30))[:, None]
+        a, b = np.divmod(indices[cibles], nphi)
+        face[a, b] += vecteurs
+        fond[a, b] += vecteurs
+        return a, b
+
+    i, j = np.unravel_index(indices, libre.shape)
+    for _ in range(4):
+        paire = np.stack((face[i, j], fond[i, j]), axis=1)
+        sonde.SetInputData(pv.PolyData(paire.reshape(-1, 3)))
+        sonde.Update()
+        sortie = pv.wrap(sonde.GetOutput())
+        d = np.asarray(sortie.active_scalars).reshape(-1, 2)
+        g = np.asarray(sortie.active_vectors).reshape(-1, 2, 3)
+        ligne = np.arange(len(i))
+        proche = d.argmin(axis=1)
+        manque = MARGE - d[ligne, proche]
+        touche = manque > 1e-6
+        if not np.any(touche):
+            break
+        delta = (manque[:, None] * g[ligne, proche])[touche]
+        i, j = i[touche], j[touche]
+        i, j = soulever(i, j, delta)
+
+    # Un quadrangle peut encore couper la pointe entre quatre sommets extérieurs.
+    # Vérifier les deux diagonales : affichage et export peuvent trianguler différemment.
+    masque = np.concatenate((libre, libre[::-1])).ravel()
+    cellules = quads[masque[quads].all(axis=1)]
+    if not cellules.size:
+        return
+    t = corps.points[triangles_corps]
+    positions = P[cellules.ravel()]
+    # Englober aussi le déplacement maximal des huit petites corrections ci-dessous.
+    marge = 8 * MARGE
+    dedans = ((t.max(axis=1) >= positions.min(axis=0) - marge) &
+              (t.min(axis=1) <= positions.max(axis=0) + marge)).all(axis=1)
+    t = t[dedans]
+    if not len(t):
+        return
+    centres = t.mean(axis=1)
+    rayons = np.linalg.norm(t - centres[:, None], axis=2).max(axis=1)
+    index = cKDTree(centres)
+    candidates = cellules
+    for _ in range(8):
+        touches = _quadrangles_en_contact(P, candidates, t, index, centres, rayons)
+        if not len(touches):
+            break
+        noeuds = np.unique(candidates[touches])
+        sonde.SetInputData(pv.PolyData(P[noeuds]))
+        sonde.Update()
+        sortie = pv.wrap(sonde.GetOutput())
+        # Une seule correction par paire de sommets correspondants.
+        rang, meridien = np.divmod(noeuds, nphi)
+        materiel = np.minimum(rang, 2 * nt - 1 - rang) * nphi + meridien
+        ordre = np.argsort(sortie.active_scalars)
+        ids, position = np.unique(materiel[ordre], return_index=True)
+        i, j = np.divmod(ids, nphi)
+        delta = MARGE * np.asarray(sortie.active_vectors)[ordre[position]]
+        i, j = soulever(i, j, delta)
+        deplaces = np.concatenate((i * nphi + j, (2 * nt - 1 - i) * nphi + j))
+        candidates = cellules[np.isin(cellules, deplaces).any(axis=1)]
+
+
 def ajouter(piece, P, quads, muq, region_prepuce):
     """Ajoute le manchon à la pièce : attributs repris du sommet du corps le plus proche."""
     from scipy.spatial import cKDTree

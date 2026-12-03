@@ -113,6 +113,7 @@ def _prepuce_physique(p0, rv, etat, piece):
         rv_ref = construire_verge(q)
     X, ep, muq, phi = PP.simuler(p0.prepuce, rv, rv_ref, rv.axe)
     P, quads, muq = PP.maillage(X, ep, muq, phi, rv.axe)
+    PP.corriger_contact_distal(P, quads, X, rv.infos["profil"].a_c0, piece)
     PP.ajouter(piece, P, quads, muq, PREPUCE)
 
 

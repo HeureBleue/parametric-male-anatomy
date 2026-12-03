@@ -1,14 +1,13 @@
 """Langue de l'interface.
 
-Les textes sont écrits en français dans le code et passent par `tr()`, qui renvoie la
-traduction de la langue choisie (anglais par défaut). Les tables sont dans
-`modeleur/traductions/`. Un texte sans traduction reste en français (jamais d'erreur).
+Les textes du code sont en français. `tr()` les traduit dans la langue choisie.
+L'anglais est la langue par défaut. Les traductions figurent dans `modeleur/traductions/`.
+Si une traduction manque, `tr()` conserve le texte français.
 
-    tr("Vue {nom}", nom="face")   →  "View face" en anglais, "Vue face" en français
+Exemple : tr("Vue {nom}", nom="face") donne "View face" en anglais et "Vue face" en français.
 
-La langue se choisit au lancement (onglet Réglages, enregistrée dans config.ini) :
-changer de langue demande de relancer le programme, car les textes sont posés à la
-construction des fenêtres.
+Le choix de langue de l'onglet Réglages est enregistré dans config.ini.
+Les fenêtres chargent leurs textes au lancement. Un changement de langue demande un redémarrage.
 """
 from __future__ import annotations
 
