@@ -73,7 +73,21 @@ def construire_modele(p, apercu=False) -> Modele:
     if p.scrotum.present:
         pieces["scrotum"] = construire_scrotum(p, rv.infos, apercu=apercu)
         if p.scrotum.peau_unique:
-            pieces = {"verge": construire_peau_unique(rv, pieces["scrotum"], p, apercu=apercu)}
+            coeur = p.scrotum.coeur and not apercu
+            q = p
+            if coeur:                      # les rides viendront de la physique, pas d'un motif
+                q = p.copie()
+                q.scrotum.rides = 0.0
+            nappe = construire_peau_unique(rv, pieces["scrotum"], q, apercu=apercu)
+            if coeur:
+                try:
+                    from ..physique.sac import resimuler
+                    resimuler(nappe, rv, p)
+                except (ImportError, FloatingPointError, RuntimeError) as erreur:
+                    rv.remarques.append(tr("Cœur physique indisponible, ancien scrotum affiché. {erreur}",
+                                           erreur=erreur))
+                    nappe = construire_peau_unique(rv, pieces["scrotum"], p, apercu=apercu)
+            pieces = {"verge": nappe}
             rv.infos["reperes"]["surface_parametrique"] = rv.piece
         else:
             ecarter_de_la_verge(pieces["scrotum"], rv.piece)

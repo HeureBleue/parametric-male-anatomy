@@ -132,6 +132,9 @@ REGLAGES = {
     "scrotum.col": ("Neck tightening", "Narrowing of the upper part, towards the attachment."),
     "scrotum.abaissement": ("Lowering", ""),
     "scrotum.peau_unique": ("Single penis–scrotum skin", "The skin of the sac continues that of the penis (underside of the base and wall below the root): a single seamless sheet, solved as a fabric. Unchecked: two separate pieces."),
+    "scrotum.coeur": ("Physics core (experimental)", "The skin of the sac is a physical object: nearly inextensible membrane, dartos gathering it into rugae, testicles hanging from their cords, collisions with the penis, the pubis and itself, gravity of the posture. Computed when the slider is released (graphics card if available). Unchecked: former model."),
+    "posture.gravite_inclinaison": ("Gravity: body tilt", "0°: standing. 90°: lying on the back. −90°: lying face down. 180°: upside down. For now only the physics core (scrotum) takes it into account."),
+    "posture.gravite_roulis": ("Gravity: lying on the side", "0°: none. 90°: lying on the left side. −90°: on the right side. For now only the physics core (scrotum) takes it into account."),
     "scrotum.attache_verge": ("Attachment under the penis", "Length of shaft, from the root, up which the skin of the sac rises (penoscrotal junction)."),
     "scrotum.avancee": ("Forward offset", ""),
     # ---------------------------------------------------------------- internal anatomy

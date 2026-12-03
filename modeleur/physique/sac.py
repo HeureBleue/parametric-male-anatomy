@@ -1,0 +1,241 @@
+"""Peau du scrotum sur le cœur physique unifié (coeur.py).
+
+Entrée : la nappe « peau unique » (peau_unique.py), dont la poche (anneaux de N sommets de la
+couture au pôle) sert de maillage et de forme de départ. La poche est simulée à nouveau comme
+un vrai objet :
+
+* **peau** : membrane presque inextensible (E·h ≈ 10⁵ dyn/cm), qui plisse en compression, avec
+  une raideur de flexion réaliste (D = E·h³/12 : pas de pli de pesanteur sous le centimètre) ;
+  sa surface de repos dépasse celle de la forme de départ (peau lâche), d'autant moins que le
+  dartos est contracté ;
+* **dartos** : fibres le long du raphé (direction sagittale), qui ne font que tirer. En se
+  contractant, elles froncent la peau en rides transversales : les rides sont un flambage de la
+  membrane, pas un motif ajouté ;
+* **testicules** : ellipsoïdes rigides suspendus à leurs cordons (longueur maximale), posés
+  dans la peau ; le cordon remplit le col du sac ;
+* **obstacle** : toute la surface de la verge et du pubis (maillage triangulé, distance
+  signée) : la poche ne traverse ni la tige qui pend, ni le périnée, ni les cuisses ;
+* **contact de la peau avec elle-même** (plis, sillon entre les deux lobes) ;
+* **pesanteur** de direction quelconque (posture).
+
+Les deux premiers anneaux (couture) restent fixes : la nappe reste tangente à la peau de la
+verge. La topologie ne change pas : seuls les sommets de la poche bougent.
+"""
+from __future__ import annotations
+
+import hashlib
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from ..geometrie import fonctions as F
+from ..geometrie.cache import CacheLRU
+
+PESANTEUR = 981.0             # cm/s²
+DENSITE = 1.1                 # g/cm³
+EPAISSEUR_PEAU = 0.18         # cm : peau + dartos
+MODULE = 5.0e5                # dyn/cm² (0,05 MPa) : peau à faible étirement
+COMPRESSION = 0.12            # raideur relative de la membrane en compression
+CISAILLEMENT = 0.35           # raideur relative des diagonales
+MASSE_TESTICULE = 20.0        # g
+MASSE_INERTE = 0.2            # g par particule (convergence ; sans effet sur l'équilibre)
+EXCES_PEAU = 0.10             # allongement de repos de la peau lâche (dartos relâché)
+PAS_FIBRE = 0.34              # cm : portée d'une fibre du dartos (≈ demi-longueur d'onde des rides)
+RETRAIT_DARTOS = 0.30         # raccourcissement des fibres à contraction 1
+RAIDEUR_DARTOS = 0.25         # raideur des fibres, relative à la membrane
+RAYON_CORDON = 0.55           # cm
+ANNEAUX_FIXES = 2
+BRUIT = 0.004                 # cm : amorce du flambage (déterministe)
+
+_CACHE = CacheLRU(60 * 2**20)
+
+
+def pesanteur(posture) -> np.ndarray:
+    """Vecteur pesanteur (cm/s², repère du modèle : y vers la tête, z vers l'avant du sujet).
+    Debout : −y. `gravite_inclinaison` bascule vers le dos (90° : couché sur le dos),
+    `gravite_roulis` vers le côté."""
+    a = np.radians(float(getattr(posture, "gravite_inclinaison", 0.0)))
+    r = np.radians(float(getattr(posture, "gravite_roulis", 0.0)))
+    g = np.array([np.sin(r) * np.cos(a), -np.cos(a) * np.cos(r), -np.sin(a)])
+    return PESANTEUR * g
+
+
+def _ancres(sc, sac_infos):
+    """Anneaux inguinaux (mêmes positions que scrotum.Simulation)."""
+    from ..geometrie.scrotum import _geometrie_lobes, _rotation_testicule
+    ecart, ax, ay, az, dy = _geometrie_lobes(sc)
+    centre = np.asarray(sac_infos["centre"])
+    cx = min(ecart + 0.15 * ax, ax)
+    haut = centre[1] + ay + 1.2
+    pole = _rotation_testicule() @ np.array([0.0, 0.5 * sc.testicule_longueur, 0.0])
+    return np.array([[+cx * 0.8, haut, -0.6], [-cx * 0.8, haut, -0.6]]), pole
+
+
+def resimuler(piece, rv, p, suivi=None):
+    """Remplace la poche de `piece` (en place) par son équilibre physique. Renvoie un résumé."""
+    from .coeur import Coeur
+    sc = p.scrotum
+    pu = piece.infos["peau_unique"]
+    base, K, N = pu["debut_poche"], pu["anneaux"], pu["boucle"]
+    boucle = np.asarray(pu["sommets_boucle"])
+    X_piece = piece.points
+    n_p = (K - 1) * N + 1
+
+    # ------------------------------------------------ particules : boucle, anneaux, pôle
+    G = np.empty((K, N), dtype=np.int64)              # indices locaux par (anneau, colonne)
+    G[0] = np.arange(N)
+    G[1:] = N + np.arange((K - 1) * N).reshape(K - 1, N)
+    i_pole = N + (K - 1) * N
+    X0 = np.concatenate([X_piece[boucle], X_piece[base:base + n_p]])
+    n = len(X0)
+    grille = X0[G]                                     # (K, N, 3)
+    # distance à la couture le long des méridiens
+    pas_m = np.linalg.norm(np.diff(grille, axis=0), axis=2)
+    dist = np.zeros(n)
+    dist[G[1:]] = np.cumsum(pas_m, axis=0)
+    dist[i_pole] = dist[G[-1]].mean() + np.linalg.norm(grille[-1] - X0[i_pole], axis=1).mean()
+
+    cle = hashlib.blake2b(digest_size=16)
+    from dataclasses import astuple
+    g = pesanteur(p.posture)
+    for a_ in (X0, rv.piece.points, np.asarray(piece.infos["testicules"]), g):
+        cle.update(np.ascontiguousarray(a_).tobytes())
+    cle.update(repr(astuple(sc)).encode())
+    cle = cle.digest()
+    if cle in _CACHE:
+        X, C, resume = _CACHE[cle]
+    else:
+        X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi)
+        _CACHE[cle] = (X, C, resume)
+    pts = X_piece.copy()
+    pts[base:base + n_p] = X[N:]
+    piece.points = pts
+    piece.calculer_normales()
+    piece.infos = {**piece.infos, "testicules": piece.infos["testicules"] if C is None else C.copy(), "coeur": resume}
+    if "pli" in piece.attributs:
+        pli = piece.attributs["pli"].copy()
+        pli[base:] = 0.0                               # le relief est réel : pas de teinte de pli ajoutée
+        piece.attributs["pli"] = pli
+    return resume
+
+
+def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi):
+    from .coeur import Coeur
+    n = len(X0)
+    k = np.arange(N)
+    kn = (k + 1) % N
+    # ------------------------------------------------ ressorts
+    listes = []          # (a, b, type) : 0 arête, 1 diagonale, 2 flexion
+
+    def ajouter(a, b, t):
+        listes.append(np.column_stack([np.ravel(a), np.ravel(b), np.full(np.size(a), t)]))
+    # Vers le pôle, les anneaux se resserrent : les ressorts autour sautent `saut` colonnes pour
+    # garder une longueur de l'ordre du pas (sinon des ressorts minuscules et raides vibrent).
+    grille0 = X0[G]
+    pas_long = float(np.median(np.linalg.norm(np.diff(grille0, axis=0), axis=2)))
+    cote = np.linalg.norm(grille0[:, kn] - grille0[:, k], axis=2).mean(axis=1)
+    saut = np.clip(np.round(0.7 * pas_long / np.maximum(cote, 1e-6)), 1, N // 6).astype(int)
+    for r_ in range(K):
+        s_ = int(saut[r_])
+        ajouter(G[r_, k], G[r_, (k + s_) % N], 0)              # autour
+        ajouter(G[r_, k], G[r_, (k + 2 * s_) % N], 2)
+        if r_ < K - 1:
+            ajouter(G[r_, k], G[r_ + 1, (k + s_) % N], 1)
+            ajouter(G[r_, (k + s_) % N], G[r_ + 1, k], 1)
+    ajouter(G[:-1], G[1:], 0)                                  # le long
+    ajouter(G[:-2], G[2:], 2)
+    ajouter(G[-1], np.full(N, i_pole), 0)
+    ajouter(G[-1, k], G[-1, (k + N // 2) % N], 2)              # à travers le pôle
+    A = np.concatenate(listes)
+    a, b, typ = A[:, 0], A[:, 1], A[:, 2]
+    L = np.linalg.norm(X0[a] - X0[b], axis=1)
+    garde = L > 1e-6
+    a, b, typ, L = a[garde], b[garde], typ[garde], L[garde]
+
+    h = EPAISSEUR_PEAU
+    pas = float(np.median(L[typ == 0]))
+    # peau lâche : surface de repos plus grande que la forme de départ, sauf près de la couture
+    lache = EXCES_PEAU * (1.0 - sc.contraction) * F.rampe(0.5 * (dist[a] + dist[b]), 0.3, 2.0)
+    l0 = L * (1.0 + lache)
+    Eh = MODULE * h
+    D = MODULE * h**3 / 12.0                                   # rigidité de flexion (dyn·cm)
+    k_t = np.where(typ == 0, Eh, np.where(typ == 1, CISAILLEMENT * Eh, D / pas**2))
+    k_c = np.where(typ == 0, COMPRESSION * Eh, np.where(typ == 1, CISAILLEMENT * COMPRESSION * Eh, D / pas**2))
+
+    # ------------------------------------------------ fibres du dartos (le long du raphé)
+    centre = np.asarray(piece.infos["centre"])
+    r = X0 - centre
+    r /= np.maximum(np.linalg.norm(r, axis=1, keepdims=True), 1e-9)
+    t = np.cross(np.array([1.0, 0.0, 0.0]), r)                 # direction sagittale sur la surface
+    force = np.linalg.norm(t, axis=1)
+    t /= np.maximum(force[:, None], 1e-9)
+    arbre = cKDTree(X0)
+    d_f, j_f = arbre.query(X0 + PAS_FIBRE * t)
+    i_f = np.arange(n)
+    ok = (d_f < 0.5 * PAS_FIBRE) & (j_f != i_f) & (dist > 0.4) & (dist[j_f] > 0.4)
+    i_f, j_f = i_f[ok], j_f[ok]
+    L_f = np.linalg.norm(X0[i_f] - X0[j_f], axis=1)
+    poids_f = force[i_f] * F.rampe(dist[i_f], 0.4, 2.0)
+    l0_f = L_f * (1.0 - RETRAIT_DARTOS * sc.contraction * poids_f)
+    k_f = RAIDEUR_DARTOS * Eh * (0.3 + sc.contraction) * poids_f * (pas / PAS_FIBRE)
+    a = np.concatenate([a, i_f])
+    b = np.concatenate([b, j_f])
+    l0 = np.concatenate([l0, l0_f])
+    k_t = np.concatenate([k_t, k_f])
+    k_c = np.concatenate([k_c, np.zeros(len(i_f))])
+
+    # ------------------------------------------------ masses, départ
+    aire = pas**2
+    w = np.full(n, 1.0 / MASSE_INERTE)
+    w[G[:ANNEAUX_FIXES].ravel()] = 0.0
+    w[i_pole] /= N / 6.0                                       # le pôle porte N ressorts
+    g_rel = np.full(n, DENSITE * h * aire / MASSE_INERTE)
+    X = X0.copy()
+    bruit = np.random.default_rng(7).normal(0.0, BRUIT, size=(n, 3))
+    X[w > 0] += bruit[w > 0] * F.rampe(dist[w > 0], 0.3, 1.5)[:, None]
+
+    coeur = Coeur(X, w, g_rel, pesanteur=g)
+    coeur.repos.assign(np.ascontiguousarray(X0, dtype=np.float32))
+    raide = np.zeros(len(a), dtype=bool)
+    raide[:len(typ)] = (typ == 0) & (a[:len(typ)] != i_pole) & (b[:len(typ)] != i_pole)
+    coeur.definir_ressorts_raides(a[raide], b[raide], l0[raide], compression=COMPRESSION / 6.0)
+    coeur.definir_ressorts(a[~raide], b[~raide], l0[~raide], k_t[~raide], k_c[~raide])
+
+    # ------------------------------------------------ testicules et cordons
+    C0 = np.asarray(piece.infos["testicules"], dtype=float)
+    R = np.asarray(piece.infos["rotation"], dtype=float)
+    demi = np.asarray(piece.infos["demi_axes"], dtype=float)
+    ancres, pole = _ancres(sc, piece.infos)
+    if np.sign(C0[0, 0]) != np.sign(ancres[0, 0]):
+        ancres = ancres[::-1]
+    # ------------------------------------------------ obstacle : verge, pubis, cuisses
+    corps = rv.piece
+    marge = (0.5 * h + 0.02) * F.rampe(dist, 0.35, 1.2)
+    coeur.definir_obstacle(corps.points, corps.tous_triangles(), marge)
+    coeur.definir_contact_soi(rayon=0.45 * pas, ecart_repos=2.6 * pas)
+    # testicules d'abord sortis de l'obstacle (l'ancien modèle les laissait déborder dans la base
+    # de la verge) ; la longueur des cordons est celle de cette position
+    from .coeur import _sphere
+    U = _sphere(96) * demi
+    marge_corps = h + 0.05
+    C0 = C0.copy()
+    for _ in range(80):
+        pire = 0.0
+        for j in range(2):
+            d_, n_ = coeur.distance_obstacle(C0[j] + U @ R.T)
+            pen = marge_corps - d_
+            dedans = pen > 0
+            if dedans.any():
+                C0[j] += 0.6 * (n_[dedans] * pen[dedans, None]).mean(axis=0)
+                pire = max(pire, float(pen.max()))
+        if pire < 0.01:
+            break
+    l_cordon = np.linalg.norm(C0 + pole - ancres, axis=1) + 0.1
+    coeur.definir_corps(C0, np.repeat(R[None], 2, axis=0), np.repeat(demi[None], 2, axis=0),
+                        [MASSE_TESTICULE] * 2, ancres, np.repeat(pole[None], 2, axis=0), l_cordon,
+                        septum=0.42 * sc.testicule_diametre + 0.08, rayon_cordon=RAYON_CORDON,
+                        marge_obstacle=marge_corps, cordon_actif=F.rampe(dist, 1.2, 2.5))
+
+    X, C, fait, vmax = coeur.resoudre(pas=6000, seuil=0.05, amorti=0.992, suivi=suivi)
+    resume = {"pas": fait, "vitesse": vmax, "particules": n, "ressorts": len(a), "appareil": coeur.dev}
+    return X, C, resume

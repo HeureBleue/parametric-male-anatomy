@@ -943,5 +943,5 @@ def _construire(rv, sac, p, apercu):
     piece.calculer_normales()
     piece.infos = {**getattr(sac, "infos", {}), "peau_unique": {
         "fenetre": (i0, i1, j0, j1), "anneaux": K, "boucle": N, "iterations": iterations,
-        "deplacement_final": float(dmax), "debut_poche": base}}
+        "deplacement_final": float(dmax), "debut_poche": base, "sommets_boucle": boucle}}
     return piece

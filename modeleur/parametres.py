@@ -345,6 +345,14 @@ class Posture:
     torsion: float = reglage(
         0.0, -60.0, 60.0, 0.5, "°", "Torsion axiale",
         "Rotation progressive des sections autour de l'axe, de la base à la pointe.", cote="G-7")
+    gravite_inclinaison: float = reglage(
+        0.0, -90.0, 180.0, 1.0, "°", "Pesanteur : inclinaison du corps",
+        "0° : debout. 90° : couché sur le dos. −90° : à plat ventre. 180° : tête en bas. "
+        "Pour l'instant, seul le cœur physique (scrotum) en tient compte.")
+    gravite_roulis: float = reglage(
+        0.0, -90.0, 90.0, 1.0, "°", "Pesanteur : couché sur le côté",
+        "0° : aucun. 90° : couché sur le côté gauche. −90° : sur le côté droit. "
+        "Pour l'instant, seul le cœur physique (scrotum) en tient compte.")
 
 
 @dataclass
@@ -468,6 +476,12 @@ class Scrotum:
         True, "Peau unique verge-scrotum",
         "La peau du sac prolonge celle de la verge (dessous de la base et paroi sous la racine) : "
         "une seule nappe, sans couture, résolue comme un tissu. Décoché : deux pièces séparées.")
+    coeur: bool = interrupteur(
+        False, "Cœur physique (expérimental)",
+        "La peau du sac est un objet physique : membrane presque inextensible, dartos qui la fronce "
+        "en rides, testicules suspendus à leurs cordons, collisions avec la verge, le pubis et "
+        "elle-même, pesanteur de la posture. Calculé au relâchement du curseur (carte graphique "
+        "si disponible). Décoché : ancien modèle.")
     attache_verge: float = reglage(
         1.2, 0.3, 4.0, 0.05, "cm", "Attache sous la verge",
         "Longueur de tige, depuis la racine, sur laquelle la peau du sac remonte (jonction "

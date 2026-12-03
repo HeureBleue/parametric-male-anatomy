@@ -179,6 +179,8 @@ TEXTES = {
         "Straightening length raised to {s:.1f} cm to avoid a self-intersection.",
     "Peau continue indisponible, pièces séparées affichées. {erreur}":
         "Continuous skin unavailable, separate pieces shown. {erreur}",
+    "Cœur physique indisponible, ancien scrotum affiché. {erreur}":
+        "Physics core unavailable, former scrotum shown. {erreur}",
     "Plan proximal": "Proximal plane",
     "Plan intermédiaire": "Intermediate plane",
     "Plan pré-coronal": "Pre-coronal plane",

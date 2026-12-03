@@ -60,7 +60,8 @@ ONGLETS = [
             ("erection", "rapport_gland"), ("erection", "tonus"), ("erection", "souplesse_peau"),
             ("erection", "plis_peau"), ("erection", "couplage")]),
         ("Orientation", True, [
-            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
+            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut"),
+            ("posture", "gravite_inclinaison"), ("posture", "gravite_roulis")]),
         ("Courbure latérale et torsion", True, [
             ("posture", "courbure_laterale"), ("posture", "position_courbure_laterale"),
             ("posture", "etendue_courbure_laterale"), ("posture", "torsion")]),
@@ -73,7 +74,7 @@ ONGLETS = [
             ("scrotum", "testicule_longueur"), ("scrotum", "testicule_diametre"), ("scrotum", "ecartement"),
             ("scrotum", "asymetrie"), ("scrotum", "sillon")]),
         ("Peau et tissu", True, [
-            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("scrotum", "attache_verge"),
+            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("scrotum", "coeur"), ("scrotum", "attache_verge"),
             ("scrotum", "epaisseur_tissu"), ("scrotum", "contraction"), ("scrotum", "plenitude"),
             ("scrotum", "rides")]),
         ("Socle pubien", False, [

@@ -1,0 +1,460 @@
+"""Cœur physique unifié : recherche d'un équilibre statique par dynamique par positions (XPBD).
+
+Un seul solveur pour tous les tissus. Unités CGS (cm, g, s ; forces en dynes).
+
+Objets
+------
+* **particules** : sommets des peaux (membranes). Masse inerte (qui règle la convergence) et
+  pesanteur séparées : l'équilibre ne dépend que des forces, la masse inerte est donc libre
+  (`pesanteur_relative` = poids réel / masse inerte).
+* **ressorts** : arêtes des membranes, flexion, fibres (dartos). Raideur en traction et raideur
+  en compression distinctes : la peau résiste à l'étirement et plisse en compression.
+* **corps** : ellipsoïdes rigides (testicules), libres en translation, suspendus à un cordon de
+  longueur maximale ; le cordon est aussi un obstacle (capsule) pour la peau.
+* **obstacle** : maillage triangulé fermé et fixe (verge, pubis, cuisses), distance signée.
+* **contact de la peau avec elle-même** : sphères de rayon `rayon_peau` autour des particules
+  (grille de hachage), hors voisins de la forme de repos.
+
+Résolution
+----------
+Petits pas amortis ; une passe de contraintes par pas (Jacobi, corrections accumulées puis
+divisées par un diviseur commun : action et réaction restent égales). On s'arrête quand la
+vitesse maximale passe sous un seuil. Les noyaux sont compilés par NVIDIA Warp : carte
+graphique CUDA si elle existe, processeur sinon (même code, mêmes résultats à l'arrondi près).
+"""
+from __future__ import annotations
+
+import os
+
+import numpy as np
+import warp as wp
+
+wp.config.quiet = True
+_PRET = False
+
+
+def appareil():
+    """« cuda:0 » si disponible (et non désactivé par MODELEUR_PHYSIQUE=cpu), sinon « cpu »."""
+    global _PRET
+    if not _PRET:
+        wp.init()
+        _PRET = True
+    if os.environ.get("MODELEUR_PHYSIQUE", "").lower() != "cpu" and wp.is_cuda_available():
+        return "cuda:0"
+    return "cpu"
+
+
+# =========================================================================== noyaux
+@wp.kernel
+def _predire(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+             g_rel: wp.array(dtype=float), g: wp.vec3, amorti: float, dt: float,
+             x_avant: wp.array(dtype=wp.vec3), delta: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    x_avant[i] = x[i]
+    delta[i] = wp.vec3(0.0, 0.0, 0.0)
+    if w[i] > 0.0:
+        vi = (v[i] + g * (g_rel[i] * dt)) * amorti
+        v[i] = vi
+        x[i] = x[i] + vi * dt
+
+
+@wp.kernel
+def _ressorts(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+              a: wp.array(dtype=int), b: wp.array(dtype=int), l0: wp.array(dtype=float),
+              k_t: wp.array(dtype=float), k_c: wp.array(dtype=float), dt: float,
+              delta: wp.array(dtype=wp.vec3)):
+    e = wp.tid()
+    i = a[e]
+    j = b[e]
+    wi = w[i]
+    wj = w[j]
+    ws = wi + wj
+    if ws == 0.0:
+        return
+    d = x[i] - x[j]
+    L = wp.length(d)
+    if L < 1.0e-9:
+        return
+    C = L - l0[e]
+    k = k_t[e]
+    if C < 0.0:
+        k = k_c[e]
+    if k <= 0.0:
+        return
+    dl = -C / (ws + 1.0 / (k * dt * dt))
+    n = d / L
+    wp.atomic_add(delta, i, n * (wi * dl))
+    wp.atomic_add(delta, j, n * (-wj * dl))
+
+
+@wp.kernel
+def _ressorts_raides(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+                     a: wp.array(dtype=int), b: wp.array(dtype=int), l0: wp.array(dtype=float),
+                     compression: float, debut: int):
+    """Gauss-Seidel sur une couleur (aucun sommet partagé) : traction rigide, compression molle."""
+    e = debut + wp.tid()
+    i = a[e]
+    j = b[e]
+    wi = w[i]
+    wj = w[j]
+    ws = wi + wj
+    if ws == 0.0:
+        return
+    d = x[i] - x[j]
+    L = wp.length(d)
+    if L < 1.0e-9:
+        return
+    C = L - l0[e]
+    if C < 0.0:
+        C = C * compression
+    n = d * (C / (L * ws))
+    x[i] = x[i] - n * wi
+    x[j] = x[j] + n * wj
+
+
+@wp.kernel
+def _appliquer(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+               delta: wp.array(dtype=wp.vec3), inv_diviseur: float, pas_max: float):
+    i = wp.tid()
+    if w[i] > 0.0:
+        d = delta[i] * inv_diviseur
+        n = wp.length(d)
+        if n > pas_max:
+            d = d * (pas_max / n)
+        x[i] = x[i] + d
+    delta[i] = wp.vec3(0.0, 0.0, 0.0)
+
+
+@wp.kernel
+def _contact_corps(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+                   c: wp.array(dtype=wp.vec3), rot: wp.array(dtype=wp.mat33),
+                   demi: wp.array(dtype=wp.vec3), inv_masse_corps: wp.array(dtype=float),
+                   ancre: wp.array(dtype=wp.vec3), pole: wp.array(dtype=wp.vec3),
+                   rayon_cordon: float, marge: float, cordon_actif: wp.array(dtype=float),
+                   delta_corps: wp.array(dtype=wp.vec3)):
+    """Peau hors des ellipsoïdes (épaissis de `marge`) et hors des cordons ; réaction sur le corps."""
+    i = wp.tid()
+    wi = w[i]
+    if wi == 0.0:
+        return
+    p = x[i]
+    for k in range(c.shape[0]):
+        R = rot[k]
+        s = demi[k] + wp.vec3(marge, marge, marge)
+        q = wp.transpose(R) * (p - c[k])
+        f = wp.length(wp.cw_div(q, s))
+        if f < 1.0 and f > 1.0e-6:
+            # sortie le long de la normale de l'ellipsoïde (gradient), longueur au premier ordre
+            grad = wp.cw_div(q, wp.cw_mul(s, s)) / f
+            gn = wp.length(grad)
+            d = R * (grad * ((1.0 - f) / (gn * gn)))
+            wb = inv_masse_corps[k]
+            part = wi / (wi + wb)
+            p = p + d * part
+            wp.atomic_add(delta_corps, k, d * (part - 1.0))
+        # cordon : capsule entre l'anneau inguinal et le pôle supérieur
+        if rayon_cordon > 0.0 and cordon_actif[i] > 0.0:
+            a0 = ancre[k]
+            b0 = c[k] + pole[k]
+            ab = b0 - a0
+            t = wp.clamp(wp.dot(p - a0, ab) / wp.max(wp.dot(ab, ab), 1.0e-9), 0.0, 1.0)
+            h = p - (a0 + ab * t)
+            dist = wp.length(h)
+            r = rayon_cordon * (0.55 + 0.45 * t) * cordon_actif[i]
+            if dist < r and dist > 1.0e-6:
+                p = p + h * ((r - dist) / dist)
+    x[i] = p
+
+
+@wp.kernel
+def _contact_obstacle(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+                      x_avant: wp.array(dtype=wp.vec3), marge: wp.array(dtype=float),
+                      maillage: wp.uint64, portee: float, frottement: float):
+    i = wp.tid()
+    if w[i] == 0.0 or marge[i] <= 0.0:
+        return
+    p = x[i]
+    q = wp.mesh_query_point_sign_normal(maillage, p, portee)
+    if not q.result:
+        return
+    pc = wp.mesh_eval_position(maillage, q.face, q.u, q.v)
+    d = p - pc
+    L = wp.length(d)
+    dist = L * q.sign
+    if dist >= marge[i]:
+        return
+    n = wp.mesh_eval_face_normal(maillage, q.face)
+    if L > 1.0e-5:
+        n = d * (q.sign / L)
+    p = p + n * (marge[i] - dist)
+    g = p - x_avant[i]
+    gt = g - n * wp.dot(g, n)
+    x[i] = p - gt * frottement
+
+
+@wp.kernel
+def _contact_soi(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+                 repos: wp.array(dtype=wp.vec3), grille: wp.uint64, rayon: float,
+                 ecart_repos: float, delta: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    wi = w[i]
+    if wi == 0.0:
+        return
+    p = x[i]
+    d_min = 2.0 * rayon
+    acc = wp.vec3(0.0, 0.0, 0.0)
+    for j in wp.hash_grid_query(grille, p, d_min):
+        if j == i:
+            continue
+        if wp.length(repos[i] - repos[j]) < ecart_repos:
+            continue
+        d = p - x[j]
+        L = wp.length(d)
+        if L < d_min and L > 1.0e-6:
+            acc = acc + d * ((d_min - L) / L * wi / (wi + w[j]))
+    delta[i] = acc * 0.5
+
+
+@wp.kernel
+def _vitesses(x: wp.array(dtype=wp.vec3), x_avant: wp.array(dtype=wp.vec3),
+              v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), inv_dt: float,
+              vmax: wp.array(dtype=float)):
+    i = wp.tid()
+    if w[i] > 0.0:
+        vi = (x[i] - x_avant[i]) * inv_dt
+        v[i] = vi
+        wp.atomic_max(vmax, 0, wp.length(vi))
+
+
+@wp.kernel
+def _corps_obstacle(c: wp.array(dtype=wp.vec3), rot: wp.array(dtype=wp.mat33),
+                    demi: wp.array(dtype=wp.vec3), directions: wp.array(dtype=wp.vec3),
+                    maillage: wp.uint64, portee: float, marge: float,
+                    delta_obst: wp.array(dtype=wp.vec3), compte_obst: wp.array(dtype=float)):
+    """Points répartis sur chaque ellipsoïde : ceux qui entrent dans l'obstacle le repoussent."""
+    k, m = wp.tid()
+    p = c[k] + rot[k] * wp.cw_mul(demi[k], directions[m])
+    q = wp.mesh_query_point_sign_normal(maillage, p, portee)
+    if not q.result:
+        return
+    pc = wp.mesh_eval_position(maillage, q.face, q.u, q.v)
+    h = p - pc
+    L = wp.length(h)
+    dist = L * q.sign
+    if dist < marge and L > 1.0e-6:
+        wp.atomic_add(delta_obst, k, h * (q.sign / L) * (marge - dist))
+        wp.atomic_add(compte_obst, k, 1.0)
+
+
+@wp.kernel
+def _corps(c: wp.array(dtype=wp.vec3), vc: wp.array(dtype=wp.vec3),
+           delta_corps: wp.array(dtype=wp.vec3), ancre: wp.array(dtype=wp.vec3),
+           pole: wp.array(dtype=wp.vec3), l_cordon: wp.array(dtype=float),
+           cote: wp.array(dtype=float), septum: float, rayon: wp.array(dtype=float),
+           g: wp.vec3, amorti: float, dt: float, delta_obst: wp.array(dtype=wp.vec3),
+           compte_obst: wp.array(dtype=float), vmax: wp.array(dtype=float)):
+    k = wp.tid()
+    v = (vc[k] + g * dt) * amorti
+    p0 = c[k]
+    p = p0 + v * dt + delta_corps[k]
+    delta_corps[k] = wp.vec3(0.0, 0.0, 0.0)
+    # cordon : longueur maximale entre l'anneau et le pôle supérieur
+    d = p + pole[k] - ancre[k]
+    L = wp.length(d)
+    if L > l_cordon[k]:
+        p = p - d * (1.0 - l_cordon[k] / L)
+    # cloison médiane : chaque testicule reste dans sa moitié
+    e = septum - cote[k] * p[0]
+    if e > 0.0:
+        p = p + wp.vec3(cote[k] * e, 0.0, 0.0)
+    # obstacle (pubis, verge, cuisses) : moyenne des pénétrations des points de sa surface
+    if compte_obst[k] > 0.0:
+        p = p + delta_obst[k] * (0.6 / compte_obst[k])
+    delta_obst[k] = wp.vec3(0.0, 0.0, 0.0)
+    compte_obst[k] = 0.0
+    c[k] = p
+    vc[k] = (p - p0) / dt
+    wp.atomic_max(vmax, 0, wp.length(vc[k]))
+
+
+@wp.kernel
+def _distance(maillage: wp.uint64, P: wp.array(dtype=wp.vec3), portee: float,
+              d: wp.array(dtype=float), nrm: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    q = wp.mesh_query_point_sign_normal(maillage, P[i], portee)
+    d[i] = portee
+    if q.result:
+        h = P[i] - wp.mesh_eval_position(maillage, q.face, q.u, q.v)
+        L = wp.length(h)
+        d[i] = L * q.sign
+        nrm[i] = wp.mesh_eval_face_normal(maillage, q.face)
+        if L > 1.0e-5:
+            nrm[i] = h * (q.sign / L)
+
+
+def _sphere(n):
+    """n directions réparties sur la sphère (spirale de Fibonacci)."""
+    i = np.arange(n) + 0.5
+    z = 1.0 - 2.0 * i / n
+    r = np.sqrt(1.0 - z * z)
+    t = np.pi * (1.0 + 5.0 ** 0.5) * i
+    return np.column_stack([r * np.cos(t), r * np.sin(t), z])
+
+
+# =========================================================================== scène
+class Coeur:
+    """Scène à résoudre. Tous les tableaux d'entrée sont NumPy (cm, g, s)."""
+
+    def __init__(self, positions, inv_masse, pesanteur_relative=None, pesanteur=(0.0, -981.0, 0.0)):
+        self.dev = appareil()
+        self.n = len(positions)
+        f = lambda t, dtype=float: wp.array(np.ascontiguousarray(t, dtype=np.float32), dtype=dtype, device=self.dev)  # noqa: E731
+        self._f = f
+        self.x = f(positions, wp.vec3)
+        self.repos = f(positions, wp.vec3)
+        self.x_avant = wp.zeros(self.n, dtype=wp.vec3, device=self.dev)
+        self.v = wp.zeros(self.n, dtype=wp.vec3, device=self.dev)
+        self.delta = wp.zeros(self.n, dtype=wp.vec3, device=self.dev)
+        self.w = f(inv_masse)
+        self.g_rel = f(np.ones(self.n) if pesanteur_relative is None else pesanteur_relative)
+        self.g = wp.vec3(*[float(t) for t in pesanteur])
+        self.vmax = wp.zeros(1, dtype=float, device=self.dev)
+        self.ressorts = None
+        self.raides = None
+        self.diviseur = 1.0
+        self.corps = None
+        self.obstacle = None
+        self.marge = None
+        self.soi = None
+
+    # ---------------------------------------------------------------- description
+    def definir_ressorts(self, a, b, l0, k_traction, k_compression):
+        i = lambda t: wp.array(np.ascontiguousarray(t, dtype=np.int32), dtype=int, device=self.dev)  # noqa: E731
+        self.ressorts = (i(a), i(b), self._f(l0), self._f(k_traction), self._f(k_compression), len(a))
+        compte = np.bincount(np.concatenate([a, b]), minlength=self.n)
+        # diviseur commun (action = réaction) ; Jacobi reste stable jusqu'à environ la moitié
+        # du nombre de contraintes par sommet
+        self.diviseur = max(1.0, 0.55 * float(np.percentile(compte, 98)))
+
+    def definir_ressorts_raides(self, a, b, l0, compression=0.02, passes=6):
+        """Ressorts inextensibles en traction (membrane), résolus en Gauss-Seidel par couleurs
+        (coloration gloutonne des arêtes : deux ressorts d'une couleur ne partagent aucun sommet).
+        `compression` : part de l'écart corrigée par passe quand le ressort est comprimé."""
+        a, b = np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64)
+        prises = np.zeros(self.n, dtype=np.int64)          # masque des couleurs prises par sommet
+        couleur = np.empty(len(a), dtype=np.int64)
+        for e in range(len(a)):
+            m = int(prises[a[e]] | prises[b[e]])
+            c = (~m & (m + 1)).bit_length() - 1            # premier bit libre
+            couleur[e] = c
+            prises[a[e]] |= 1 << c
+            prises[b[e]] |= 1 << c
+        ordre = np.argsort(couleur, kind="stable")
+        bornes = np.concatenate([[0], np.cumsum(np.bincount(couleur))])
+        i = lambda t: wp.array(np.ascontiguousarray(t, dtype=np.int32), dtype=int, device=self.dev)  # noqa: E731
+        self.raides = (i(a[ordre]), i(b[ordre]), self._f(np.asarray(l0)[ordre]), float(compression),
+                       [(int(d), int(f - d)) for d, f in zip(bornes[:-1], bornes[1:]) if f > d], int(passes))
+
+    def definir_corps(self, centres, rotations, demi_axes, masses, ancres, poles, longueurs_cordon,
+                      septum=0.0, rayon_cordon=0.0, marge=0.0,
+                      marge_obstacle=0.0, cordon_actif=None):
+        f = self._f
+        nb = len(centres)
+        self.corps = dict(
+            c=f(centres, wp.vec3), vc=wp.zeros(nb, dtype=wp.vec3, device=self.dev),
+            rot=f(rotations, wp.mat33), demi=f(demi_axes, wp.vec3), inv_m=f(1.0 / np.asarray(masses)),
+            ancre=f(ancres, wp.vec3), pole=f(poles, wp.vec3), l=f(longueurs_cordon),
+            cote=f(np.sign(np.asarray(centres)[:, 0])), rayon=f(np.min(demi_axes, axis=1)),
+            delta=wp.zeros(nb, dtype=wp.vec3, device=self.dev),
+            delta_obst=wp.zeros(nb, dtype=wp.vec3, device=self.dev),
+            compte_obst=wp.zeros(nb, dtype=float, device=self.dev),
+            directions=f(_sphere(96), wp.vec3),
+            cordon_actif=f(np.ones(self.n) if cordon_actif is None else cordon_actif), marge_obstacle=float(marge_obstacle),
+            septum=float(septum), rayon_cordon=float(rayon_cordon), marge=float(marge))
+
+    def definir_obstacle(self, points, triangles, marge, frottement=0.3, portee=3.0):
+        """`marge` (n,) : distance minimale de chaque particule à l'obstacle ; ≤ 0 : pas de contact."""
+        self._maillage = wp.Mesh(points=self._f(points, wp.vec3),
+                                 indices=wp.array(np.ascontiguousarray(triangles, dtype=np.int32).ravel(),
+                                                  dtype=int, device=self.dev))
+        self.obstacle = (self._maillage.id, float(portee), float(frottement))
+        self.marge = self._f(marge)
+
+    def distance_obstacle(self, points):
+        """Distance signée (positive dehors) et normale sortante de l'obstacle en chaque point."""
+        P = self._f(points, wp.vec3)
+        d = wp.zeros(len(points), dtype=float, device=self.dev)
+        nrm = wp.zeros(len(points), dtype=wp.vec3, device=self.dev)
+        wp.launch(_distance, len(points), [self.obstacle[0], P, self.obstacle[1], d, nrm], device=self.dev)
+        return d.numpy().astype(float), nrm.numpy().astype(float)
+
+    def definir_contact_soi(self, rayon, ecart_repos=None, periode=6):
+        """Sphères de rayon `rayon` ; les paires plus proches que `ecart_repos` au repos sont
+        ignorées (voisines sur la peau)."""
+        m = 128
+        self.soi = dict(grille=wp.HashGrid(m, m, m, device=self.dev), rayon=float(rayon),
+                        ecart=float(3.0 * rayon if ecart_repos is None else ecart_repos),
+                        periode=int(periode))
+
+    # ---------------------------------------------------------------- résolution
+    def resoudre(self, pas=2000, dt=1.0 / 600.0, amorti=0.985, seuil=0.02, controle=100,
+                 pas_max=0.05, suivi=None):
+        """Avance jusqu'à ce que la vitesse maximale (cm/s) passe sous `seuil`, au plus `pas` pas.
+        Renvoie (positions, centres des corps ou None, nombre de pas, vitesse maximale)."""
+        dev = self.dev
+        vmax = np.inf
+        fait = 0
+        maillage = self.obstacle[0] if self.obstacle else wp.uint64(0)
+        portee = self.obstacle[1] if self.obstacle else 0.0
+        for fait in range(1, pas + 1):
+            wp.launch(_predire, self.n, [self.x, self.v, self.w, self.g_rel, self.g, amorti, dt,
+                                         self.x_avant, self.delta], device=dev)
+            if self.ressorts:
+                a, b, l0, kt, kc, ne = self.ressorts
+                wp.launch(_ressorts, ne, [self.x, self.w, a, b, l0, kt, kc, dt, self.delta], device=dev)
+                wp.launch(_appliquer, self.n, [self.x, self.w, self.delta, 1.0 / self.diviseur, pas_max],
+                          device=dev)
+            if self.raides:
+                a, b, l0, comp, couleurs, passes = self.raides
+                for _ in range(passes):
+                    for debut, nb in couleurs:
+                        wp.launch(_ressorts_raides, nb, [self.x, self.w, a, b, l0, comp, debut], device=dev)
+            if self.soi:
+                s = self.soi
+                if (fait - 1) % s["periode"] == 0:
+                    s["grille"].build(self.x, 2.0 * s["rayon"])
+                wp.launch(_contact_soi, self.n, [self.x, self.w, self.repos, s["grille"].id, s["rayon"],
+                                                 s["ecart"], self.delta], device=dev)
+                wp.launch(_appliquer, self.n, [self.x, self.w, self.delta, 1.0, pas_max], device=dev)
+            if self.corps:
+                k = self.corps
+                wp.launch(_contact_corps, self.n, [self.x, self.w, k["c"], k["rot"], k["demi"], k["inv_m"],
+                                                   k["ancre"], k["pole"], k["rayon_cordon"], k["marge"],
+                                                   k["cordon_actif"], k["delta"]], device=dev)
+            if self.obstacle:
+                wp.launch(_contact_obstacle, self.n, [self.x, self.w, self.x_avant, self.marge, maillage,
+                                                      portee, self.obstacle[2]], device=dev)
+            self.vmax.zero_()
+            wp.launch(_vitesses, self.n, [self.x, self.x_avant, self.v, self.w, 1.0 / dt, self.vmax], device=dev)
+            if self.corps:
+                k = self.corps
+                if self.obstacle:
+                    wp.launch(_corps_obstacle, (len(k["c"]), len(k["directions"])),
+                              [k["c"], k["rot"], k["demi"], k["directions"], maillage, portee,
+                               k["marge_obstacle"], k["delta_obst"], k["compte_obst"]], device=dev)
+                wp.launch(_corps, len(k["c"]), [k["c"], k["vc"], k["delta"], k["ancre"], k["pole"], k["l"],
+                                                k["cote"], k["septum"], k["rayon"], self.g, min(amorti, 0.9), dt,
+                                                k["delta_obst"], k["compte_obst"], self.vmax], device=dev)
+            if fait % controle == 0:
+                vmax = float(self.vmax.numpy()[0])
+                if suivi:
+                    suivi(fait, vmax)
+                if not np.isfinite(vmax):
+                    raise FloatingPointError("cœur physique : simulation divergente")
+                if vmax < seuil:
+                    break
+        X = self.x.numpy().astype(np.float64)
+        if not np.isfinite(X).all():
+            raise FloatingPointError("cœur physique : simulation divergente")
+        C = self.corps["c"].numpy().astype(np.float64) if self.corps else None
+        return X, C, fait, vmax
