@@ -13,7 +13,12 @@ avec de petits pas amortis jusqu'au repos) :
 * **serrage** : la peau se resserre naturellement vers l'orifice (rayon de repos de l'orifice) ;
   sur le gland, elle est étirée et serre ;
 * **contact** : la peau ne traverse pas le corps (gland compris), avec un peu de frottement ;
-* **pesanteur** : vers le bas du monde, avec la masse réelle de la peau (≈ 1,1 g/cm³).
+* **pesanteur** : celle de la posture, avec la masse réelle de la peau (≈ 1,1 g/cm³).
+
+La résolution se fait sur le cœur physique (physique/manchon.py : contacts avec la vraie
+surface du corps, gland compris, et de la peau avec elle-même) ; sans Warp, sur le solveur
+Numba du prototype. Côté ventral, le manchon part juste au-dessus de la couture du sac (peau
+unique) : la peau du sac prolonge celle de la verge sans être recouverte.
 
 Les longueurs de repos viennent de la verge en érection complète (la peau ne change pas de
 taille) : quand le corps rétrécit, la même peau est trop grande, elle avance et plisse.
@@ -35,13 +40,13 @@ PESANTEUR = 981.0             # cm/s²
 DENSITE = 1.1                 # g/cm³
 MODULE_PIED = 1.5e5           # dyn/cm² (0,015 MPa) : pied de la courbe en J (peau à peine tendue)
 COURBE_J = 20.0               # raidissement : E = E₀ (1 + J·(ε − ε_pied)) au-delà du pied
-EPS_PIED = 0.08
+EPS_PIED = 0.25               # pied de la courbe en J : la prétension d'érection y reste souple
 MOU_COMPRESSION = 0.02        # raideur relative en compression (la peau plisse)
 FLEXION = 0.6                 # raideur relative des arêtes de flexion
 CISAILLEMENT = 0.3            # raideur relative des diagonales
 ADHERENCE = 4.0e3             # dyn/cm : tenue de la peau collée sur la tige (par particule)
 FROTTEMENT = 0.15             # frottement au contact (0 : glisse, 1 : colle)
-PRETENSION = 0.08             # la peau est tendue d'environ 8 % en érection
+PRETENSION = 0.20             # la peau est tendue d'environ 20 % en érection (très tendue sur la verge)
 MARGE = 0.01                  # cm entre le corps et le feuillet interne
 DT = 2.0e-3                   # s
 PAS = 400
@@ -51,8 +56,10 @@ PAS_RANGEE = 0.08             # cm entre deux rangées de particules
 N_PHI = 96
 RACINE = 0.2                  # cm : la peau simulée part de la racine (jonction avec le pubis)
 FONDU_BASE = 1.5              # cm : l'épaisseur du feuillet part de zéro à la base (pas de marche)
-RESERVE_TIGE = 0.5            # part du raccourcissement de la tige dont la peau avance (le reste
+RESERVE_TIGE = 0.2            # part du raccourcissement de la tige dont la peau avance (le reste
                               # plisse sur la tige)
+DEPASSE_COUTURE = 0.25        # cm : le manchon part ce peu au-dessus de la couture du sac
+RACCORD_COUTURE = 0.6         # rad : raccord du début du manchon de part et d'autre de la couture
 LIBRE_AVANT_SILLON = 0.5      # cm de peau externe libre avant l'attache du feuillet interne
 
 
@@ -307,10 +314,14 @@ def _aretes(nt, nphi):
     return A[:, :2].astype(np.int64), A[:, 2].astype(np.int64)
 
 
-def simuler(pr, rv, rv_ref, axe):
+def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None):
     """Feuillet de peau à l'équilibre, d'un seul tenant : peau de la tige (collée) → feuillet
     externe → orifice → feuillet interne → attache au sillon. Renvoie (X (nt, nφ, 3) dans le
-    repère redressé, épaisseur d'un feuillet (nt, nφ), part de muqueuse par rangée (nt,), φ)."""
+    repère redressé, épaisseur d'un feuillet (nt, nφ), part de muqueuse par rangée (nt,), φ).
+
+    Avec `obstacle` (pièce du corps, sans prépuce) et le cœur physique disponible, la
+    résolution se fait sur le cœur (contacts avec la vraie surface, pesanteur `pesanteur`) ;
+    sinon, solveur Numba du prototype (champ de hauteur, pesanteur vers −y)."""
     corps = Corps(rv)
     ref = corps if rv_ref is rv else Corps(rv_ref)
     prof, prof_ref = rv.infos["profil"], rv_ref.infos["profil"]
@@ -327,13 +338,15 @@ def simuler(pr, rv, rv_ref, axe):
     # tige collée puis peau drapée jusqu'à l'orifice ; le feuillet interne revient par le même
     # chemin, dessous
     # toute la peau de la tige, depuis la racine : pas de jonction visible sur la tige
-    a_base = float(rv_ref.infos["peau"]["a_p"]) + RACINE
-    a_racine = float(rv.infos["peau"]["a_p"]) + RACINE
+    # côté ventral, la peau du sac part de la verge (couture) : le manchon part au-dessus
+    debut = _debut_par_meridien(rv, obstacle, phi)
+    a_base = float(rv_ref.infos["peau"]["a_p"]) + debut
+    a_racine = float(rv.infos["peau"]["a_p"]) + debut
     a_couv = pied_ref + np.maximum(pr.couverture * (ref.L - pied_ref), 0.3)
     debord = pr.debord * F.rampe(pr.couverture, 0.8, 1.0)
     chemins = []
     for j in range(nphi):
-        a = np.linspace(a_base, a_couv[j], 400)
+        a = np.linspace(a_base[j], a_couv[j], 400)
         r = ref.enveloppe(a, jr[j])
         if debord > 0:           # au-delà de la pointe : la peau se referme vers l'orifice
             k = np.linspace(0, 1, 40)[1:]
@@ -393,7 +406,7 @@ def simuler(pr, rv, rv_ref, axe):
     R_init = np.empty((nt, nphi))
     for j in range(nphi):
         sm = Smat[:, j]
-        x0 = a_racine                 # la racine ne bouge pas : la peau de la tige s'étire ou plisse
+        x0 = a_racine[j]              # la racine ne bouge pas : la peau de la tige s'étire ou plisse
         a = np.empty(nt)
         col = sm <= G[j]
         a[col] = x0 + sm[col] * (a_g[j] - x0) / G[j]
@@ -423,8 +436,8 @@ def simuler(pr, rv, rv_ref, axe):
     # au-delà de la pointe, le rayon du corps est nul : on garde au moins le rayon de repos
     R_init = np.where(A0 > corps.L - 0.05, np.maximum(R_init, R0), R_init)
     PHI = np.broadcast_to(phi[None, :], (nt, nphi))
-    X = np.stack([R_init * np.cos(PHI), R_init * np.sin(PHI), A0], axis=-1).reshape(-1, 3).copy()
-    cible = X.copy()
+    X0 = np.stack([R_init * np.cos(PHI), R_init * np.sin(PHI), A0], axis=-1).reshape(-1, 3).copy()
+    cible = X0.copy()
 
     colle = (Smat <= G[None, :]).ravel()
     aire = (2 * np.pi * np.maximum(R0, 0.1) / nphi) * ds[None, :]
@@ -441,12 +454,25 @@ def simuler(pr, rv, rv_ref, axe):
     lg = np.where(typ == 0, long_ / repos, np.where(typ == 1, larg / repos, 1.0))
     raideur = MODULE_PIED * h * np.clip(lg, 0.1, 10.0)
 
-    g_a = np.linspace(corps.a0, corps.L + 4.0, 240)
-    g_tab = _pesanteur_locale(axe, g_a)
-    exclus = int(max(2, np.ceil(1.5 * h / max(float(ds.min()), 1e-3))))
-    X = _resoudre(X, np.zeros_like(X), inv_m, cible, k_colle, aretes, repos, raideur, typ,
-                  corps.table, corps.a0, corps.pas, len(corps.phi), g_tab, g_a[0], g_a[1] - g_a[0],
-                  0.5 * h + MARGE, DT, PAS, ITERATIONS, AMORTI, FROTTEMENT, nt, nphi, h, exclus)
+    X = None
+    if obstacle is not None:
+        try:
+            from ..physique import manchon
+        except ImportError:                    # Warp absent : prototype
+            manchon = None
+        if manchon is not None:
+            g = np.array([0.0, -PESANTEUR, 0.0]) if pesanteur is None else np.asarray(pesanteur, float)
+            X, _ = manchon.resoudre(X0, inv_m, cible, k_colle, aretes, repos, raideur, typ,
+                                    Q, h, axe, obstacle, g, 0.5 * h + MARGE, EPS_PIED,
+                                    MOU_COMPRESSION, FLEXION, CISAILLEMENT, FROTTEMENT,
+                                    grille=(nt, nphi))
+    if X is None:
+        g_a = np.linspace(corps.a0, corps.L + 4.0, 240)
+        g_tab = _pesanteur_locale(axe, g_a)
+        exclus = int(max(2, np.ceil(1.5 * h / max(float(ds.min()), 1e-3))))
+        X = _resoudre(X0, np.zeros_like(X0), inv_m, cible, k_colle, aretes, repos, raideur, typ,
+                      corps.table, corps.a0, corps.pas, len(corps.phi), g_tab, g_a[0], g_a[1] - g_a[0],
+                      0.5 * h + MARGE, DT, PAS, ITERATIONS, AMORTI, FROTTEMENT, nt, nphi, h, exclus)
     X = X.reshape(nt, nphi, 3)
     # lissage léger (bruit de la résolution, pas de la physique) : autour puis le long
     for _ in range(2):
@@ -460,6 +486,44 @@ def simuler(pr, rv, rv_ref, axe):
     ep = h / np.clip(lc * ll, 0.5, 3.0)
     ep *= F.transition(np.clip(Smat / FONDU_BASE, 0.0, 1.0))
     return X, ep, muq, phi
+
+
+def _debut_par_meridien(rv, piece, phi):
+    """Début du manchon (cm depuis a_p) par méridien : RACINE, sauf côté ventral où la peau du
+    sac part de la verge (boucle de couture de la peau unique) : le manchon commence juste
+    au-dessus de la couture, avec un raccord progressif de part et d'autre."""
+    debut = np.full(len(phi), RACINE)
+    pu = getattr(piece, "infos", {}).get("peau_unique") if piece is not None else None
+    if not pu:
+        return debut
+    pe = rv.infos["peau"]
+    idx = pe["idx"]
+    rang = np.full(int(idx.max()) + 1, -1)
+    rang[idx.ravel()] = np.arange(idx.size)
+    boucle = np.asarray(pu["sommets_boucle"])
+    boucle = boucle[(boucle < len(rang))]
+    k = rang[boucle]
+    k = k[k >= 0]
+    if not len(k):
+        return debut
+    ax = pe["axial"].ravel()[k] - float(pe["a_p"])
+    ang = rv.piece.attributs["angle"][idx.ravel()[k]].astype(float) % (2 * np.pi)
+    # haut de la couture par méridien du manchon, puis raccord en φ hors de la fenêtre
+    d_phi = np.abs((phi[:, None] - ang[None, :] + np.pi) % (2 * np.pi) - np.pi)
+    pas = 2 * np.pi / len(phi)
+    haut = np.where(d_phi < 1.5 * pas, ax[None, :], -np.inf).max(axis=1)
+    dedans = np.isfinite(haut)
+    if not dedans.any():
+        return debut
+    h_max = float(haut[dedans].max())
+    # haut de la couture (bord supérieur de la fenêtre), puis rampe de part et d'autre, qui reste
+    # au-dessus des bords latéraux de la couture
+    sommet = dedans & (haut >= 0.8 * h_max)
+    ecart = np.abs((phi[:, None] - phi[sommet][None, :] + np.pi) % (2 * np.pi) - np.pi).min(axis=1)
+    rampe = (h_max + DEPASSE_COUTURE) * (1.0 - F.transition(np.clip(ecart / RACCORD_COUTURE, 0.0, 1.0)))
+    local = np.where(dedans, haut + DEPASSE_COUTURE, -np.inf)
+    debut = np.maximum(debut, np.maximum(rampe, local))
+    return np.minimum(debut, h_max + DEPASSE_COUTURE)
 
 
 def _adoucir(v, largeur=4):

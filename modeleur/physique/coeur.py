@@ -199,7 +199,7 @@ def _contact_obstacle(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
 @wp.kernel
 def _contact_soi(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
                  repos: wp.array(dtype=wp.vec3), grille: wp.uint64, rayon: float,
-                 ecart_repos: float, delta: wp.array(dtype=wp.vec3)):
+                 ecart_repos: float, fixes: int, delta: wp.array(dtype=wp.vec3)):
     i = wp.tid()
     wi = w[i]
     if wi == 0.0:
@@ -210,6 +210,8 @@ def _contact_soi(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
     for j in wp.hash_grid_query(grille, p, d_min):
         if j == i:
             continue
+        if fixes == 0 and w[j] == 0.0:
+            continue
         if wp.length(repos[i] - repos[j]) < ecart_repos:
             continue
         d = p - x[j]
@@ -217,6 +219,80 @@ def _contact_soi(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
         if L < d_min and L > 1.0e-6:
             acc = acc + d * ((d_min - L) / L * wi / (wi + w[j]))
     delta[i] = acc * 0.5
+
+
+@wp.func
+def _abscisse(p: wp.vec3, a0: float, C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3),
+              s0: float, ds: float):
+    """Abscisse du pied de la perpendiculaire à l'axe (stations régulières), départ `a0`."""
+    a = a0
+    nk = C.shape[0]
+    for _ in range(4):
+        u = wp.clamp((a - s0) / ds, 0.0, float(nk) - 1.001)
+        k = int(u)
+        f = u - float(k)
+        c = C[k] * (1.0 - f) + C[k + 1] * f
+        t = wp.normalize(T[k] * (1.0 - f) + T[k + 1] * f)
+        a = a + wp.dot(p - c, t)
+    return a
+
+
+@wp.func
+def _centre(a: float, C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), s0: float, ds: float):
+    nk = C.shape[0]
+    u = wp.clamp((a - s0) / ds, 0.0, float(nk) - 1.001)
+    k = int(u)
+    f = u - float(k)
+    t = wp.normalize(T[k] * (1.0 - f) + T[k + 1] * f)
+    return C[k] * (1.0 - f) + C[k + 1] * f + t * (a - wp.clamp(a, s0, s0 + ds * float(nk - 1)))
+
+
+@wp.kernel
+def _feuillets(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), abs_: wp.array(dtype=float),
+               C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), s0: float, ds: float,
+               nt: int, nphi: int, ecart: float, exclus: int):
+    """Deux feuillets d'un manchon (grille nt × nφ, rangées le long de l'axe), colonne par
+    colonne : le pli est la rangée la plus avancée ; avant lui le feuillet externe, après lui
+    l'interne, dessous. L'externe reste au moins à `ecart` (radialement) au-dessus de l'interne."""
+    j = wp.tid()
+    f = int(0)
+    amax = float(-1.0e30)
+    for i in range(nt):
+        q = i * nphi + j
+        a = _abscisse(x[q], abs_[q], C, T, s0, ds)
+        abs_[q] = a
+        if a > amax:
+            amax = a
+            f = i
+    debut_int = f + exclus
+    fin_ext = f - exclus
+    if debut_int >= nt - 1 or fin_ext <= 0:
+        return
+    q = nt - 1
+    for i in range(fin_ext):
+        p = i * nphi + j
+        if w[p] == 0.0:
+            continue
+        a = abs_[p]
+        while q - 1 >= debut_int and abs_[(q - 1) * nphi + j] < a:
+            q = q - 1
+        if q - 1 < debut_int:
+            continue
+        p0 = q * nphi + j
+        p1 = (q - 1) * nphi + j
+        a0 = abs_[p0]
+        a1 = abs_[p1]
+        if a < a0 or a > a1:
+            continue
+        u = (a - a0) / wp.max(a1 - a0, 1.0e-9)
+        r0 = wp.length(x[p0] - _centre(a0, C, T, s0, ds))
+        r1 = wp.length(x[p1] - _centre(a1, C, T, s0, ds))
+        h = (1.0 - u) * r0 + u * r1 + ecart
+        c = _centre(a, C, T, s0, ds)
+        d = x[p] - c
+        r = wp.length(d)
+        if r < h and r > 1.0e-9:
+            x[p] = c + d * (h / r)
 
 
 @wp.kernel
@@ -379,6 +455,7 @@ class Coeur:
         self.obstacle = None
         self.marge = None
         self.soi = None
+        self.feuillets = None
 
     # ---------------------------------------------------------------- description
     def definir_ressorts(self, a, b, l0, k_traction, k_compression):
@@ -462,13 +539,20 @@ class Coeur:
         wp.launch(_distance, len(points), [self.obstacle[0], P, self.obstacle[1], d, nrm], device=self.dev)
         return d.numpy().astype(float), nrm.numpy().astype(float)
 
-    def definir_contact_soi(self, rayon, ecart_repos=None, periode=6):
+    def definir_contact_soi(self, rayon, ecart_repos=None, periode=6, fixes=True):
         """Sphères de rayon `rayon` ; les paires plus proches que `ecart_repos` au repos sont
-        ignorées (voisines sur la peau)."""
+        ignorées (voisines sur la peau). `fixes` : les particules fixes repoussent aussi."""
         m = 128
         self.soi = dict(grille=wp.HashGrid(m, m, m, device=self.dev), rayon=float(rayon),
                         ecart=float(3.0 * rayon if ecart_repos is None else ecart_repos),
-                        periode=int(periode))
+                        periode=int(periode), fixes=int(bool(fixes)))
+
+    def definir_feuillets(self, stations, tangentes, s0, ds, abscisses, nt, nphi, ecart, exclus):
+        """Manchon à deux feuillets (les nt × nφ premières particules, rangées le long de l'axe
+        donné par ses stations régulières) : ordre radial des feuillets tenu à chaque pas."""
+        self.feuillets = dict(C=self._f(stations, wp.vec3), T=self._f(tangentes, wp.vec3), s0=float(s0),
+                              ds=float(ds), a=self._f(abscisses), nt=int(nt), nphi=int(nphi),
+                              ecart=float(ecart), exclus=int(exclus))
 
     # ---------------------------------------------------------------- résolution
     def resoudre(self, pas=2000, dt=1.0 / 600.0, amorti=0.985, seuil=0.02, controle=100,
@@ -508,13 +592,17 @@ class Coeur:
                 if (fait - 1) % s["periode"] == 0:
                     s["grille"].build(self.x, 2.0 * s["rayon"])
                 wp.launch(_contact_soi, self.n, [self.x, self.w, self.repos, s["grille"].id, s["rayon"],
-                                                 s["ecart"], self.delta], device=dev)
+                                                 s["ecart"], s["fixes"], self.delta], device=dev)
                 wp.launch(_appliquer, self.n, [self.x, self.w, self.delta, 1.0, pas_max], device=dev)
             if self.corps:
                 k = self.corps
                 wp.launch(_contact_corps, self.n, [self.x, self.w, k["c"], k["rot"], k["demi"], k["inv_m"],
                                                    k["ancre"], k["pole"], k["rayon_cordon"], k["marge"],
                                                    k["cordon_actif"], k["delta"]], device=dev)
+            if self.feuillets:
+                q = self.feuillets
+                wp.launch(_feuillets, q["nphi"], [self.x, self.w, q["a"], q["C"], q["T"], q["s0"], q["ds"],
+                                                  q["nt"], q["nphi"], q["ecart"], q["exclus"]], device=dev)
             if self.obstacle:
                 wp.launch(_contact_obstacle, self.n, [self.x, self.w, self.x_avant, self.marge, maillage,
                                                       portee, self.obstacle[2]], device=dev)

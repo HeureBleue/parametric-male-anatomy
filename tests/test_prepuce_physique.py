@@ -36,3 +36,54 @@ def test_contact_distal_apres_epaississement():
     gland = pv.PolyData.from_regular_faces(rv.piece.points, rv.piece.tous_triangles())
     assert peau.compute_implicit_distance(gland)["implicit_distance"].min() >= -1e-6
     assert peau.triangulate().collision(gland)[1] == 0
+
+
+def test_manchon_sur_le_coeur():
+    """Sur le cœur physique : la peau ne rentre pas dans le gland et, côté ventral, le manchon
+    part au-dessus de la couture du sac (peau unique) au lieu de le recouvrir."""
+    import pytest
+    pytest.importorskip("warp")
+    from modeleur.geometrie.modele import construire_modele
+    from modeleur.geometrie.verge import PREPUCE
+
+    vus = []
+    origine = PP._debut_par_meridien
+
+    def espion(rv, piece, phi):
+        d = origine(rv, piece, phi)
+        vus.append((phi, d))
+        return d
+
+    p = Parametres()
+    p.prepuce.physique = True
+    p.prepuce.couverture = 1.0
+    PP._debut_par_meridien = espion
+    try:
+        m = construire_modele(p)
+    finally:
+        PP._debut_par_meridien = origine
+        # le sac et la peau unique repartent de l'équilibre d'un modèle voisin : ne pas laisser
+        # celui-ci influencer les tests suivants
+        from modeleur.geometrie import peau_unique, scrotum
+        peau_unique._CACHE.clear()
+        scrotum._CACHE.clear()
+    assert not m.remarques
+    phi, debut = vus[-1]
+    ventral = np.abs(phi - np.pi) < 0.3
+    dorsal = (phi < 0.3) | (phi > 2 * np.pi - 0.3)
+    assert debut[ventral].min() > debut[dorsal].max() + 0.5
+    assert np.abs(np.diff(np.concatenate([debut, debut[:1]]))).max() < 0.6      # raccord sans marche
+
+    piece = m.pieces["verge"]
+    peau = piece.attributs["region"] == PREPUCE
+    corps_q = piece.quads[~peau[piece.quads].any(axis=1)]
+    corps = pv.PolyData.from_regular_faces(piece.points, corps_q)
+    # rangées du maillage du manchon : face épithéliale (nt) puis face profonde (nt, à rebours) ;
+    # les deux bouts (base, attache au sillon) sont enfouis dans le corps par construction
+    i = np.nonzero(peau)[0]
+    rang = (i - i[0]) // PP.N_PHI
+    nt = (rang.max() + 1) // 2
+    bout = np.minimum.reduce([rang, np.abs(rang - (nt - 1)), np.abs(rang - nt), 2 * nt - 1 - rang])
+    P = piece.points[i[bout > 3]]
+    d = pv.PolyData(P).compute_implicit_distance(corps.triangulate())["implicit_distance"]
+    assert d.min() > -0.03

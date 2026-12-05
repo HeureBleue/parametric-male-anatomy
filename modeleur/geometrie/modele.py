@@ -130,7 +130,9 @@ def _prepuce_physique(p0, rv, etat, piece):
         q.erection.taux = 100.0
         q.prepuce.present = False
         rv_ref = construire_verge(q)
-    X, ep, muq, phi = PP.simuler(p0.prepuce, rv, rv_ref, rv.axe)
+    from ..physique.sac import pesanteur
+    X, ep, muq, phi = PP.simuler(p0.prepuce, rv, rv_ref, rv.axe, obstacle=piece,
+                                 pesanteur=pesanteur(p0.posture))
     P, quads, muq = PP.maillage(X, ep, muq, phi, rv.axe)
     PP.corriger_contact_distal(P, quads, X, rv.infos["profil"].a_c0, piece)
     PP.ajouter(piece, P, quads, muq, PREPUCE)
