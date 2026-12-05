@@ -22,6 +22,9 @@ MASSE_INERTE = 0.02          # g par particule (convergence ; sans effet sur l'�
 RAYON_SOI_MIN = 0.035        # cm : contact de la peau avec elle-même (plis) ; les deux feuillets du
                              # prépuce sont tenus par leur ordre radial (coeur._feuillets)
 PAS = 3000                   # pas au plus
+PART_FEUILLETS = 1.0         # part de l'écart entre feuillets corrigée à chaque pas
+LIEN_MAX = 0.8               # cm : bord du sac relié à la base du manchon s'il en est à moins de ça
+RAIDEUR_LIEN = 4.0           # raideur des liens de couture, relative à la membrane du manchon
 
 
 def vers_monde(axe, X):
@@ -57,9 +60,18 @@ def _verifier_repere(axe):
 
 def resoudre(X, inv_m, cible, k_colle, aretes, repos, raideur, typ, Q, h, axe, obstacle,
              pesanteur, marge, eps_pied, mou, flexion, cisaillement, frottement,
-             pas=None, suivi=None, grille=None):
-    """X (n, 3) repère redressé → X à l'équilibre (repère redressé)."""
-    from .coeur import Coeur
+             pas=None, suivi=None, grille=None, conjoint=None):
+    """X (n, 3) repère redressé → X à l'équilibre (repère redressé).
+
+    `conjoint` : dict {"parties": [Partie…], "obstacle": (points, triangles), "pas": int,
+    "couture": (indices locaux du bord du sac, 1/masse à leur donner) ou None} : ces parties
+    (le sac) sont résolues dans le même cœur que le manchon ; leurs positions finales sont
+    rangées dans conjoint["resultat"] = (positions par partie, centres des corps, cœur, pas, vitesse)."""
+    from dataclasses import replace
+
+    from scipy.spatial import cKDTree
+
+    from .coeur import Partie, assembler
     decal = _verifier_repere(axe)
     Xw = vers_monde(axe, X)
     Cw = vers_monde(axe, cible)
@@ -74,37 +86,81 @@ def resoudre(X, inv_m, cible, k_colle, aretes, repos, raideur, typ, Q, h, axe, o
     P = np.concatenate([Xw, Cw[colle]])
     w = np.concatenate([w, np.zeros(len(colle))])
     g_rel = np.concatenate([g_rel, np.zeros(len(colle))])
-    coeur = Coeur(P, w, g_rel, pesanteur=pesanteur)
-    # distances au repos dans l'espace matériel (peau dépliée) : voisines exclues du contact
-    repos_m = np.concatenate([Q, Q[colle]])
-    coeur.repos.assign(np.ascontiguousarray(repos_m, dtype=np.float32))
 
     a, b = aretes[:, 0], aretes[:, 1]
     membrane = typ <= 1
-    # courbe en J : souple de l0 à l0·(1 + ε_pied), raide au-delà
-    coeur.definir_ressorts_raides(a[membrane], b[membrane], repos[membrane] * (1.0 + eps_pied),
-                                  compression=0.0, passes=4)
     k = np.where(typ == 2, flexion, np.where(typ == 3, cisaillement, 1.0)) * raideur
     k_c = np.where(membrane, mou * raideur, k)
-    ia = np.concatenate([a, colle])
-    ib = np.concatenate([b, n + np.arange(len(colle))])
-    coeur.definir_ressorts(ia, ib, np.concatenate([repos, np.zeros(len(colle))]),
-                           np.concatenate([k, k_colle[colle]]), np.concatenate([k_c, np.zeros(len(colle))]))
-    if obstacle is not None:
-        mg = np.concatenate([np.where(libre, marge, 0.0), np.zeros(len(colle))])
-        coeur.definir_obstacle(obstacle.points, obstacle.tous_triangles(), mg, frottement=frottement)
     pas_m = float(np.median(np.linalg.norm(Q[a[typ <= 1]] - Q[b[typ <= 1]], axis=1)))
     rayon = max(0.5 * h, RAYON_SOI_MIN)
-    coeur.definir_contact_soi(rayon=rayon, ecart_repos=max(3.0 * rayon, 2.6 * pas_m), periode=4,
-                             fixes=False)
+    feuillets = None
     if grille is not None:                     # ordre des deux feuillets, colonne par colonne
         nt, nphi = grille
         s_ax = np.arange(axe.s[0], axe.s[-1] + 6.0, 0.05)
         C, T, _, _ = axe.evaluer(s_ax)
         exclus = int(max(2, np.ceil(1.5 * h / max(pas_m, 1e-3))))
-        coeur.definir_feuillets(C, T, s_ax[0], 0.05, X[:, 2], nt, nphi, h, exclus)
-    Xw, _, fait, vmax = coeur.resoudre(pas=int(pas or PAS), dt=1.0 / 600.0, amorti=0.98, seuil=0.3,
-                                       pas_max=0.02, suivi=suivi)
+        feuillets = dict(stations=C, tangentes=T, s0=s_ax[0], ds=0.05, abscisses=X[:, 2], nt=nt, nphi=nphi,
+                         ecart=h, exclus=exclus, part=PART_FEUILLETS)
+    ancres = n + np.arange(len(colle))
+    ressorts = [np.concatenate([a, colle]), np.concatenate([b, ancres]),
+                np.concatenate([repos, np.zeros(len(colle))]), np.concatenate([k, k_colle[colle]]),
+                np.concatenate([k_c, np.zeros(len(colle))])]
+    autres = list(conjoint["parties"]) if conjoint else []
+    if conjoint and conjoint.get("couture") is not None and autres:
+        # couture : le bord du sac (indices locaux de la première autre partie) est accroché à la
+        # base du manchon la plus proche ; les deux bords sont libérés, la peau est d'un seul tenant
+        bord, w_bord = conjoint["couture"]
+        sac = autres[0]
+        # trois premières rangées, dans les colonnes où le manchon part au-dessus de la couture
+        nphi_ = grille[1]
+        a_col = X[:nphi_, 2]
+        haute = np.nonzero(a_col > a_col.min() + 0.5)[0]
+        base = (np.arange(3)[:, None] * nphi_ + haute[None, :]).ravel()
+        d_, j_ = cKDTree(Xw[base]).query(sac.X[bord])
+        ok = d_ < LIEN_MAX
+        bord, j_ = np.asarray(bord)[ok], base[j_[ok]]
+        if len(bord):
+            o_sac = n + len(colle)
+            w[j_] = np.where(w[j_] == 0.0, 1.0 / MASSE_INERTE, w[j_])
+            w_sac = sac.w.copy()
+            w_sac[bord] = np.where(w_sac[bord] == 0.0, w_bord, w_sac[bord])
+            autres[0] = replace(sac, w=w_sac)
+            k_l = np.full(len(bord), RAIDEUR_LIEN * float(np.median(raideur)))
+            ressorts = [np.concatenate([ressorts[0], j_]), np.concatenate([ressorts[1], o_sac + bord]),
+                        np.concatenate([ressorts[2], d_[ok]]), np.concatenate([ressorts[3], k_l]),
+                        np.concatenate([ressorts[4], k_l])]
+            conjoint["liens"] = len(bord)
+    partie = Partie(
+        X=P, w=w, g_rel=g_rel,
+        # distances au repos dans l'espace matériel (peau dépliée) : voisines exclues du contact
+        repos=np.concatenate([Q, Q[colle]]),
+        # courbe en J : souple de l0 à l0·(1 + ε_pied), raide au-delà
+        raides=(a[membrane], b[membrane], repos[membrane] * (1.0 + eps_pied), np.zeros(int(membrane.sum()))),
+        ressorts=None,
+        marge=np.concatenate([np.where(libre, marge, 0.0), np.zeros(len(colle))]), frottement=frottement,
+        rayon_soi=np.concatenate([np.full(n, rayon), np.zeros(len(colle))]),
+        ecart_soi=max(3.0 * rayon, 2.6 * pas_m), fixes_soi=False, feuillets=feuillets)
+    if obstacle is not None and not hasattr(obstacle, "points"):
+        obst = obstacle
+    elif obstacle is not None:
+        obst = (obstacle.points, obstacle.tous_triangles())
+    else:
+        obst = None
+    coeur, deb = assembler([partie] + autres, pesanteur, obstacle=conjoint["obstacle"] if conjoint else obst,
+                           passes_raides=6 if autres else 4)
+    # ressorts du manchon (et liens) ajoutés aux ressorts des autres parties (indices globaux)
+    r_aut = [(q.ressorts, o) for q, o in zip(autres, deb[1:-1]) if q.ressorts is not None]
+    tous = [np.concatenate([ressorts[c]] + [np.asarray(r[c]) + (o if c < 2 else 0) for r, o in r_aut])
+            for c in range(5)]
+    coeur.definir_ressorts(*tous)
+    pas_total = int(pas or (max(PAS, conjoint["pas"]) if conjoint else PAS))
+    Xw, Cc, fait, vmax = coeur.resoudre(pas=pas_total, dt=1.0 / 600.0, amorti=0.985 if autres else 0.98,
+                                        seuil=0.3, pas_max=0.02, suivi=suivi)
+    if conjoint:
+        # vitesse résiduelle propre à chaque partie (le pli du manchon s'agite plus que le sac)
+        v = np.linalg.norm(coeur.v.numpy(), axis=1)
+        conjoint["resultat"] = ([Xw[o:f] for o, f in zip(deb[1:-1], deb[2:])], Cc, coeur, fait,
+                                [float(v[o:f].max()) for o, f in zip(deb[1:-1], deb[2:])])
     X2 = vers_axe(axe, Xw[:n], X[:, 2])
     if abs(decal) > 1e-6:
         c, s = np.cos(-decal), np.sin(-decal)

@@ -120,7 +120,12 @@ def verifier():
 
 
 # Réglages sans effet quand le cœur physique est actif (grisés dans le panneau).
-SANS_EFFET_AVEC_COEUR = [("scrotum", "rides"), ("erection", "couplage")]
+SANS_EFFET_AVEC_COEUR = [("scrotum", "rides"), ("erection", "couplage"),
+                         # prépuce : formes du modèle géométrique (la peau simulée les remplace)
+                         ("prepuce", "forme_bout"), ("prepuce", "orifice"), ("prepuce", "pli"),
+                         ("prepuce", "recul"), ("prepuce", "pans_frein"), ("prepuce", "relief_bord")]
+# Réglages que le cœur physique comprend déjà (grisés, valeur laissée telle quelle).
+INCLUS_DANS_COEUR = [("prepuce", "physique")]
 # Réglages dont le cœur a besoin : cochés d'office et grisés.
 REQUIS_PAR_COEUR = [("scrotum", "physique"), ("scrotum", "peau_unique")]
 # Postures du corps : (libellé, inclinaison, roulis) en degrés.

@@ -203,6 +203,8 @@ TEXTES = {
     "Calcul physique annulé (modèle précédent conservé).": "Physics computation cancelled (previous model kept).",
     "Sans effet avec le cœur physique.": "No effect with the physics core.",
     "Nécessaire au cœur physique.": "Required by the physics core.",
+    "Compris dans le cœur physique : la peau de la verge et le prépuce y sont simulés.":
+        "Included in the physics core: the penile skin and foreskin are simulated there.",
     "Physique à jour": "Physics up to date",
     "Physique non à jour — Calculer (F5)": "Physics out of date — Compute (F5)",
     "Cochez « Cœur physique » (onglet Physique) pour calculer.": "Tick “Physics core” (Physics tab) to compute.",

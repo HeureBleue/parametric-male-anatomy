@@ -35,7 +35,7 @@ from ..fichiers import favoris as FV
 from ..fichiers import images as fimages
 from ..fichiers import maillages, parametres_json
 from ..physique import suivi
-from .organisation import REQUIS_PAR_COEUR, SANS_EFFET_AVEC_COEUR
+from .organisation import INCLUS_DANS_COEUR, REQUIS_PAR_COEUR, SANS_EFFET_AVEC_COEUR
 from ..geometrie import construire_modele
 from ..geometrie.maillage import bilan_qualite
 from ..i18n import langue, tr
@@ -671,6 +671,8 @@ class FenetrePrincipale(QMainWindow):
                 raisons[k] = tr("Sans effet avec le cœur physique.")
             for k in REQUIS_PAR_COEUR:
                 raisons[k] = tr("Nécessaire au cœur physique.")
+            for k in INCLUS_DANS_COEUR:
+                raisons[k] = tr("Compris dans le cœur physique : la peau de la verge et le prépuce y sont simulés.")
         self.panneau.definir_sans_effet(raisons)
         self._maj_etat_physique()
 

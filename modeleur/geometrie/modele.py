@@ -58,11 +58,12 @@ def construire_modele(p, apercu=False) -> Modele:
     """`apercu` : reconstruction rapide pendant le glissement d'un curseur (scrotum)."""
     t0 = time.perf_counter()
     p0 = p
-    physique = p.prepuce.present and p.prepuce.physique
-    p, etat = appliquer_erection(p)        # paramètres apparents au taux d'érection demandé
     sc0 = p0.scrotum
-    if (sc0.present and sc0.physique and sc0.peau_unique and sc0.coeur and not apercu
-            and abs(etat.taux - 100.0) > 1e-9):
+    # cœur physique : toute la peau est physique, prépuce compris (résolu avec le sac)
+    coeur_actif = sc0.present and sc0.physique and sc0.peau_unique and sc0.coeur and not apercu
+    physique = p.prepuce.present and (p.prepuce.physique or coeur_actif)
+    p, etat = appliquer_erection(p)        # paramètres apparents au taux d'érection demandé
+    if coeur_actif and abs(etat.taux - 100.0) > 1e-9:
         p, etat = _coupler_coeur(p0, p, etat)
     elif p0.erection.couplage and p0.scrotum.present and abs(etat.taux - 100.0) > 1e-9:
         p, etat = _coupler(p0, p, etat, apercu)
@@ -106,7 +107,7 @@ def construire_modele(p, apercu=False) -> Modele:
                 pieces = {"verge": peau}
                 rv.infos["reperes"]["surface_parametrique"] = rv.piece
     if physique:
-        _prepuce_physique(p0, rv, etat, pieces["verge"])
+        _prepuce_physique(p0, rv, etat, pieces["verge"], conjoint=coeur_actif)
     mesures = dict(rv.mesures)
     mesures["Érection : pression intracaverneuse (mmHg)"] = etat.pression
     mesures["Érection : rigidité relative (%)"] = 100.0 * etat.rigidite
@@ -119,8 +120,10 @@ def construire_modele(p, apercu=False) -> Modele:
                   {"parametres": p.copie(), "profil": rv.infos["profil"], "f": rv.infos["f"], "erection": etat})
 
 
-def _prepuce_physique(p0, rv, etat, piece):
-    """Simule le manchon de peau du prépuce sur le corps de `rv` et l'ajoute à `piece`."""
+def _prepuce_physique(p0, rv, etat, piece, conjoint=False):
+    """Simule le manchon de peau (tige et prépuce) sur le corps de `rv` et l'ajoute à `piece`.
+    `conjoint` : avec le cœur physique, la poche du sac (déjà simulée dans `piece`) est résolue
+    de nouveau avec le manchon, dans le même cœur : une seule peau, contacts entre les deux."""
     from . import prepuce_physique as PP
     from .verge import PREPUCE
     if abs(etat.taux - 100.0) < 1e-9:
@@ -131,8 +134,18 @@ def _prepuce_physique(p0, rv, etat, piece):
         q.prepuce.present = False
         rv_ref = construire_verge(q)
     from ..physique.sac import pesanteur
+    commun = None
+    if conjoint and "coeur_depart" in piece.infos:
+        from ..physique.sac import partie_conjointe
+        sac = partie_conjointe(piece, rv, p0)
+        if sac is not None:
+            commun = {"parties": [sac[0]], "obstacle": (rv.piece.points, rv.piece.tous_triangles()),
+                      "pas": PAS_CONJOINT, "couture": sac[2], "appliquer": sac[1]}
     X, ep, muq, phi = PP.simuler(p0.prepuce, rv, rv_ref, rv.axe, obstacle=piece,
-                                 pesanteur=pesanteur(p0.posture))
+                                 pesanteur=pesanteur(p0.posture), conjoint=commun)
+    if commun is not None and "resultat" in commun:
+        positions, C, coeur, fait, vmax = commun["resultat"]
+        commun["appliquer"](positions[0], C, coeur, fait, vmax[0])
     P, quads, muq = PP.maillage(X, ep, muq, phi, rv.axe)
     PP.corriger_contact_distal(P, quads, X, rv.infos["profil"].a_c0, piece)
     PP.ajouter(piece, P, quads, muq, PREPUCE)
@@ -195,6 +208,7 @@ def _ecart_lacet(pa, pb):
 PASSES_COEUR = (2, 6, 10)   # selon la qualité (brouillon, normal, fin)
 ACCORD_COEUR = 0.03    # rad (≈ 1,7°)
 PASSES_COUPLAGE = 4
+PAS_CONJOINT = 3000                  # pas de la résolution conjointe sac + manchon (départ à chaud)
 ACCORD = 0.01          # rad : l'axe ne bouge plus d'une passe à l'autre
 FONDU_COUPLAGE = (100.0, 90.0)   # % : la forme à 100 % est celle des paramètres (équilibrée contre
                                  # le sac estimé) ; le couplage s'installe progressivement en dessous

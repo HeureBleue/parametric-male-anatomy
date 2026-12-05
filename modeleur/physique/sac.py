@@ -100,22 +100,17 @@ def _ancres(sc, sac_infos):
     return np.array([[+cx * 0.8, haut, -0.6], [-cx * 0.8, haut, -0.6]]), pole
 
 
-def resimuler(piece, rv, p, suivi=None, pas=None):
-    """Remplace la poche de `piece` (en place) par son équilibre physique. Renvoie un résumé."""
-    from .coeur import Coeur
-    sc = p.scrotum
+def _grille(piece, X0=None):
+    """Particules de la poche (boucle de couture, anneaux, pôle) : (X0, G, i_pole, dist, K, N)."""
     pu = piece.infos["peau_unique"]
     base, K, N = pu["debut_poche"], pu["anneaux"], pu["boucle"]
-    boucle = np.asarray(pu["sommets_boucle"])
-    X_piece = piece.points
     n_p = (K - 1) * N + 1
-
-    # ------------------------------------------------ particules : boucle, anneaux, pôle
     G = np.empty((K, N), dtype=np.int64)              # indices locaux par (anneau, colonne)
     G[0] = np.arange(N)
     G[1:] = N + np.arange((K - 1) * N).reshape(K - 1, N)
     i_pole = N + (K - 1) * N
-    X0 = np.concatenate([X_piece[boucle], X_piece[base:base + n_p]])
+    if X0 is None:
+        X0 = np.concatenate([piece.points[np.asarray(pu["sommets_boucle"])], piece.points[base:base + n_p]])
     n = len(X0)
     grille = X0[G]                                     # (K, N, 3)
     # distance à la couture le long des méridiens
@@ -123,6 +118,31 @@ def resimuler(piece, rv, p, suivi=None, pas=None):
     dist = np.zeros(n)
     dist[G[1:]] = np.cumsum(pas_m, axis=0)
     dist[i_pole] = dist[G[-1]].mean() + np.linalg.norm(grille[-1] - X0[i_pole], axis=1).mean()
+    return X0, G, i_pole, dist, K, N
+
+
+def _appliquer(piece, X, C, resume, depart):
+    """Range l'équilibre de la poche dans `piece` (en place)."""
+    pu = piece.infos["peau_unique"]
+    base, K, N = pu["debut_poche"], pu["anneaux"], pu["boucle"]
+    n_p = (K - 1) * N + 1
+    pts = piece.points.copy()
+    pts[base:base + n_p] = X[N:N + n_p]
+    piece.points = pts
+    piece.calculer_normales()
+    piece.infos = {**piece.infos, "testicules": piece.infos["testicules"] if C is None else C.copy(),
+                   "coeur": resume, "coeur_depart": depart}
+    if "pli" in piece.attributs:
+        pli = piece.attributs["pli"].copy()
+        pli[base:] = 0.0                               # le relief est réel : pas de teinte de pli ajoutée
+        piece.attributs["pli"] = pli
+
+
+def resimuler(piece, rv, p, suivi=None, pas=None):
+    """Remplace la poche de `piece` (en place) par son équilibre physique. Renvoie un résumé."""
+    sc = p.scrotum
+    X0, G, i_pole, dist, K, N = _grille(piece)
+    depart = {"X0": X0, "testicules": np.asarray(piece.infos["testicules"], dtype=float).copy()}
 
     cle = hashlib.blake2b(digest_size=16)
     from dataclasses import astuple
@@ -137,20 +157,49 @@ def resimuler(piece, rv, p, suivi=None, pas=None):
         X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi,
                                  pas or PAS_QUALITE[int(np.clip(sc.qualite, 0, 2))])
         _CACHE[cle] = (X, C, resume)
-    pts = X_piece.copy()
-    pts[base:base + n_p] = X[N:]
-    piece.points = pts
-    piece.calculer_normales()
-    piece.infos = {**piece.infos, "testicules": piece.infos["testicules"] if C is None else C.copy(), "coeur": resume}
-    if "pli" in piece.attributs:
-        pli = piece.attributs["pli"].copy()
-        pli[base:] = 0.0                               # le relief est réel : pas de teinte de pli ajoutée
-        piece.attributs["pli"] = pli
+    _appliquer(piece, X, C, resume, depart)
     return resume
 
 
+def partie_conjointe(piece, rv, p):
+    """La poche déjà simulée (resimuler), redécrite pour une résolution conjointe avec une autre
+    peau (le manchon de la verge) : même description que la résolution seule, départ à chaud
+    depuis son équilibre. Renvoie (partie, appliquer(Xs, C, cœur, pas, vitesse))."""
+    depart = piece.infos.get("coeur_depart")
+    if depart is None:
+        return None
+    X0, G, i_pole, dist, K, N = _grille(piece, depart["X0"])
+    origine = type("Infos", (), {"infos": {**piece.infos, "testicules": depart["testicules"]}})()
+    partie, fin = _partie(X0, G, i_pole, dist, K, N, p.scrotum, origine, rv)
+    # départ à chaud : peau et testicules à leur équilibre
+    pu = piece.infos["peau_unique"]
+    base, n_p = pu["debut_poche"], (K - 1) * N + 1
+    partie.X = partie.X.copy()
+    partie.X[N:N + n_p] = piece.points[base:base + n_p]
+    partie.corps = {**partie.corps, "centres": np.asarray(piece.infos["testicules"], dtype=float)}
+
+    def appliquer(Xs, C, coeur, fait, vmax):
+        X, C, resume = fin(Xs, C, coeur, fait, vmax)
+        _appliquer(piece, X, C, resume, depart)
+        return resume
+    # bord de couture : les anneaux fixes de la poche (boucle sur la verge et premier anneau)
+    bord = G[:ANNEAUX_FIXES].ravel()
+    return partie, appliquer, (bord, 1.0 / MASSE_INERTE)
+
+
 def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
-    from .coeur import Coeur
+    from .coeur import assembler
+    partie, fin = _partie(X0, G, i_pole, dist, K, N, sc, piece, rv)
+    corps = rv.piece
+    coeur, _ = assembler([partie], g, obstacle=(corps.points, corps.tous_triangles()))
+    X, C, fait, vmax = coeur.resoudre(pas=pas_max, seuil=0.5, amorti=0.992, suivi=suivi)
+    return fin(X, C, coeur, fait, vmax)
+
+
+def _partie(X0, G, i_pole, dist, K, N, sc, piece, rv):
+    """La poche décrite pour le cœur (coeur.Partie) et la fonction qui en tire le résultat
+    (positions de la peau, centres des testicules, résumé)."""
+    from .coeur import Distance, Partie
     # La forme de départ (peau_unique.py) peut porter près du col une languette de peau coincée
     # entre la tige et le sac ; la peau au repos en serait trop grande. On repart d'un col lissé
     # (diffusion sur la grille, couture fixe, sans effet au-delà de LISSAGE_FIN).
@@ -277,23 +326,17 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     bruit = np.random.default_rng(7).normal(0.0, BRUIT, size=(n, 3))
     X[w > 0] += bruit[w > 0] * F.rampe(dist[w > 0], 0.3, 1.5)[:, None]
 
-    coeur = Coeur(X, w, g_rel, pesanteur=g)
-    coeur.repos.assign(np.ascontiguousarray(X0, dtype=np.float32))
     raide = np.zeros(len(a), dtype=bool)
     raide[:len(typ)] = (typ == 0) & (a[:len(typ)] != i_pole) & (b[:len(typ)] != i_pole)
     # col : la peau, épaisse, absorbe un surplus dans son plan (micro-plis) au lieu de faire un
     # rouleau : aucune résistance à la compression près de la couture, normale plus bas
     comp = (COMPRESSION / 6.0) * F.rampe(0.5 * (dist[a[raide]] + dist[b[raide]]), COL_FIN, COL_FIN + 2.0)
-    coeur.definir_ressorts_raides(a[raide], b[raide], l0[raide], compression=comp)
-    coeur.definir_ressorts(a[~raide], b[~raide], l0[~raide], k_t[~raide], k_c[~raide])
 
     # ------------------------------------------------ contenu : poche remplie, plus lourde en bas
     tri = np.concatenate([
         np.stack([G[:-1, k], G[:-1, kn], G[1:, kn]], -1).reshape(-1, 3),
         np.stack([G[:-1, k], G[1:, kn], G[1:, k]], -1).reshape(-1, 3),
         np.stack([G[-1, k], G[-1, kn], np.full(N, i_pole)], -1)])
-    coeur.definir_pression(tri, X0[G[0]].mean(axis=0), POIDS_CONTENU * (0.4 + sc.plenitude),
-                           VOLUME + 0.3 * sc.plenitude, poids=F.rampe(dist, COL_DEBUT, COL_FIN))
     n_peau = N + (K - 1) * N + 1
 
     # ------------------------------------------------ testicules et cordons
@@ -307,20 +350,17 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
     corps = rv.piece
     marge = (0.5 * h + 0.02) * F.rampe(dist, 0.35, 1.2)
     marge[n_peau0:] = 0.0
-    coeur.definir_obstacle(corps.points, corps.tous_triangles(), marge, frottement=0.5)
-    # deux nappes de peau restent écartées de l'épaisseur de la peau (rayon = demi-épaisseur) ;
-    # les voisines sur la peau (moins de 2,5 épaisseurs au repos) ne comptent pas
-    coeur.definir_contact_soi(rayon=0.5 * h, ecart_repos=max(2.5 * h, 2.6 * pas))
     # testicules d'abord sortis de l'obstacle (l'ancien modèle les laissait déborder dans la base
     # de la verge) ; la longueur des cordons est celle de cette position
     from .coeur import _sphere
+    obstacle = Distance(corps.points, corps.tous_triangles())
     U = _sphere(96) * demi
     marge_corps = h + 0.05
     C0 = C0.copy()
     for _ in range(80):
         pire = 0.0
         for j in range(2):
-            d_, n_ = coeur.distance_obstacle(C0[j] + U @ R.T)
+            d_, n_ = obstacle.distance(C0[j] + U @ R.T, portee=3.0)
             pen = marge_corps - d_
             dedans = pen > 0
             if dedans.any():
@@ -329,23 +369,39 @@ def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
         if pire < 0.01:
             break
     l_cordon = np.linalg.norm(C0 + pole - ancres, axis=1) + 0.1
-    coeur.definir_corps(C0, np.repeat(R[None], 2, axis=0), np.repeat(demi[None], 2, axis=0),
-                        [MASSE_TESTICULE] * 2, ancres, np.repeat(pole[None], 2, axis=0), l_cordon,
-                        septum=0.42 * sc.testicule_diametre + 0.08, rayon_cordon=RAYON_CORDON,
-                        marge_obstacle=marge_corps, cordon_actif=F.rampe(dist, 1.2, 2.5))
 
-    X, C, fait, vmax = coeur.resoudre(pas=pas_max, seuil=0.5, amorti=0.992, suivi=suivi)
-    X = X[:n_peau]
-    # calotte du pôle : les anneaux resserrés (ressorts à saut) sont lissés, le pôle au milieu
-    cal = np.nonzero(saut > 1)[0]
-    if len(cal):
-        r0 = max(int(cal.min()), ANNEAUX_FIXES + 1)
-        for _ in range(12):
-            g_ = X[G[r0 - 1:]]
-            moy = 0.25 * (np.roll(g_[1:-1], 1, axis=1) + np.roll(g_[1:-1], -1, axis=1) + g_[:-2] + g_[2:])
-            X[G[r0:-1]] = 0.5 * X[G[r0:-1]] + 0.5 * moy
-            X[i_pole] = X[G[-1]].mean(axis=0) + (X[G[-1]].mean(axis=0) - X[G[-2]].mean(axis=0)) * 0.6
-            X[G[-1]] = 0.5 * X[G[-1]] + 0.25 * (X[G[-2]] + X[i_pole])
-    resume = {"volume": coeur.pression["dernier"], "volume_cible": coeur.pression["cible"],
-              "p0": coeur.pression["p0"], "pas": fait, "vitesse": vmax, "particules": n, "ressorts": len(a), "appareil": coeur.dev}
-    return X, C, resume
+    partie = Partie(
+        X=X, w=w, g_rel=g_rel, repos=X0,
+        raides=(a[raide], b[raide], l0[raide], comp),
+        ressorts=(a[~raide], b[~raide], l0[~raide], k_t[~raide], k_c[~raide]),
+        marge=marge, frottement=0.5,
+        # deux nappes de peau restent écartées de l'épaisseur de la peau (rayon = demi-épaisseur) ;
+        # les voisines sur la peau (moins de 2,5 épaisseurs au repos) ne comptent pas
+        rayon_soi=0.5 * h, ecart_soi=max(2.5 * h, 2.6 * pas),
+        pression=dict(triangles=tri, origine=X0[G[0]].mean(axis=0), gamma=POIDS_CONTENU * (0.4 + sc.plenitude),
+                      part_volume=VOLUME + 0.3 * sc.plenitude, poids=F.rampe(dist, COL_DEBUT, COL_FIN),
+                      depart=X),
+        corps=dict(centres=C0, rotations=np.repeat(R[None], 2, axis=0), demi_axes=np.repeat(demi[None], 2, axis=0),
+                   masses=[MASSE_TESTICULE] * 2, ancres=ancres, poles=np.repeat(pole[None], 2, axis=0),
+                   longueurs_cordon=l_cordon, septum=0.42 * sc.testicule_diametre + 0.08,
+                   rayon_cordon=RAYON_CORDON, marge_obstacle=marge_corps, cordon_actif=F.rampe(dist, 1.2, 2.5)))
+    n_ressorts = len(a)
+
+    def fin(Xs, C, coeur, fait, vmax):
+        """Xs : positions de la partie (indices locaux)."""
+        X = Xs[:n_peau].copy()
+        # calotte du pôle : les anneaux resserrés (ressorts à saut) sont lissés, le pôle au milieu
+        cal = np.nonzero(saut > 1)[0]
+        if len(cal):
+            r0 = max(int(cal.min()), ANNEAUX_FIXES + 1)
+            for _ in range(12):
+                g_ = X[G[r0 - 1:]]
+                moy = 0.25 * (np.roll(g_[1:-1], 1, axis=1) + np.roll(g_[1:-1], -1, axis=1) + g_[:-2] + g_[2:])
+                X[G[r0:-1]] = 0.5 * X[G[r0:-1]] + 0.5 * moy
+                X[i_pole] = X[G[-1]].mean(axis=0) + (X[G[-1]].mean(axis=0) - X[G[-2]].mean(axis=0)) * 0.6
+                X[G[-1]] = 0.5 * X[G[-1]] + 0.25 * (X[G[-2]] + X[i_pole])
+        resume = {"volume": coeur.pression["dernier"], "volume_cible": coeur.pression["cible"],
+                  "p0": coeur.pression["p0"], "pas": fait, "vitesse": vmax, "particules": n,
+                  "ressorts": n_ressorts, "appareil": coeur.dev}
+        return X, C, resume
+    return partie, fin

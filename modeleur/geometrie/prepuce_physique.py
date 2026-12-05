@@ -55,6 +55,7 @@ AMORTI = 0.92                 # vitesse gardée à chaque pas (on cherche le rep
 PAS_RANGEE = 0.08             # cm entre deux rangées de particules
 N_PHI = 96
 RACINE = 0.2                  # cm : la peau simulée part de la racine (jonction avec le pubis)
+ENFOUI_BASE = 0.6             # cm : longueur sur laquelle la base du manchon s'enfonce dans le corps
 FONDU_BASE = 1.5              # cm : l'épaisseur du feuillet part de zéro à la base (pas de marche)
 RESERVE_TIGE = 0.2            # part du raccourcissement de la tige dont la peau avance (le reste
                               # plisse sur la tige)
@@ -314,7 +315,7 @@ def _aretes(nt, nphi):
     return A[:, :2].astype(np.int64), A[:, 2].astype(np.int64)
 
 
-def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None):
+def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     """Feuillet de peau à l'équilibre, d'un seul tenant : peau de la tige (collée) → feuillet
     externe → orifice → feuillet interne → attache au sillon. Renvoie (X (nt, nφ, 3) dans le
     repère redressé, épaisseur d'un feuillet (nt, nφ), part de muqueuse par rangée (nt,), φ).
@@ -465,7 +466,7 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None):
             X, _ = manchon.resoudre(X0, inv_m, cible, k_colle, aretes, repos, raideur, typ,
                                     Q, h, axe, obstacle, g, 0.5 * h + MARGE, EPS_PIED,
                                     MOU_COMPRESSION, FLEXION, CISAILLEMENT, FROTTEMENT,
-                                    grille=(nt, nphi))
+                                    grille=(nt, nphi), conjoint=conjoint)
     if X is None:
         g_a = np.linspace(corps.a0, corps.L + 4.0, 240)
         g_tab = _pesanteur_locale(axe, g_a)
@@ -551,7 +552,9 @@ def maillage(X, ep, muq, phi, axe):
     nt, nphi, _ = X.shape
     N = _normales_grille(X)
     enfoui = np.zeros(nt)
-    enfoui[:3] = [0.06, 0.04, 0.02]
+    # base : la peau simulée rejoint la peau du corps en douceur (pas de marche visible)
+    kb = int(np.clip(round(ENFOUI_BASE / PAS_RANGEE), 3, nt // 4))
+    enfoui[:kb] = 0.07 * (1.0 - F.transition(np.linspace(0.0, 1.0, kb)))
     enfoui[-3:] = [0.02, 0.04, 0.06]
     radial = X.copy()
     radial[..., 2] = 0.0

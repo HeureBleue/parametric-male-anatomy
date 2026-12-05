@@ -25,6 +25,7 @@ graphique CUDA si elle existe, processeur sinon (même code, mêmes résultats �
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 
 import numpy as np
 import warp as wp
@@ -171,7 +172,7 @@ def _contact_corps(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
 @wp.kernel
 def _contact_obstacle(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
                       x_avant: wp.array(dtype=wp.vec3), marge: wp.array(dtype=float),
-                      maillage: wp.uint64, portee: float, frottement: float):
+                      maillage: wp.uint64, portee: float, frottement: wp.array(dtype=float)):
     i = wp.tid()
     if w[i] == 0.0 or marge[i] <= 0.0:
         return
@@ -193,27 +194,31 @@ def _contact_obstacle(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
     # rentrant, le point le plus proche change de face d'un pas à l'autre
     g = p - x_avant[i]
     gn = wp.dot(g, n)
-    x[i] = x_avant[i] + n * wp.max(gn, 0.0) + (g - n * gn) * (1.0 - frottement)
+    x[i] = x_avant[i] + n * wp.max(gn, 0.0) + (g - n * gn) * (1.0 - frottement[i])
 
 
 @wp.kernel
 def _contact_soi(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
-                 repos: wp.array(dtype=wp.vec3), grille: wp.uint64, rayon: float,
-                 ecart_repos: float, fixes: int, delta: wp.array(dtype=wp.vec3)):
+                 repos: wp.array(dtype=wp.vec3), grille: wp.uint64, rayon: wp.array(dtype=float),
+                 r_max: float, ecart: wp.array(dtype=float), groupe: wp.array(dtype=int),
+                 fixes: wp.array(dtype=int), delta: wp.array(dtype=wp.vec3)):
+    """Sphères de rayon propre à chaque particule. Dans un même groupe (une même nappe), les
+    voisines au repos (plus proches que `ecart`) sont ignorées ; entre groupes, tout compte.
+    `fixes` (par groupe) : 0, les particules fixes de ce groupe ne repoussent pas."""
     i = wp.tid()
     wi = w[i]
-    if wi == 0.0:
+    if wi == 0.0 or rayon[i] <= 0.0:
         return
     p = x[i]
-    d_min = 2.0 * rayon
     acc = wp.vec3(0.0, 0.0, 0.0)
-    for j in wp.hash_grid_query(grille, p, d_min):
-        if j == i:
+    for j in wp.hash_grid_query(grille, p, rayon[i] + r_max):
+        if j == i or rayon[j] <= 0.0:
             continue
-        if fixes == 0 and w[j] == 0.0:
+        if w[j] == 0.0 and fixes[groupe[j]] == 0:
             continue
-        if wp.length(repos[i] - repos[j]) < ecart_repos:
+        if groupe[i] == groupe[j] and wp.length(repos[i] - repos[j]) < wp.max(ecart[i], ecart[j]):
             continue
+        d_min = rayon[i] + rayon[j]
         d = p - x[j]
         L = wp.length(d)
         if L < d_min and L > 1.0e-6:
@@ -250,7 +255,7 @@ def _centre(a: float, C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), s0
 @wp.kernel
 def _feuillets(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), abs_: wp.array(dtype=float),
                C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), s0: float, ds: float,
-               nt: int, nphi: int, ecart: float, exclus: int):
+               nt: int, nphi: int, ecart: float, exclus: int, part: float):
     """Deux feuillets d'un manchon (grille nt × nφ, rangées le long de l'axe), colonne par
     colonne : le pli est la rangée la plus avancée ; avant lui le feuillet externe, après lui
     l'interne, dessous. L'externe reste au moins à `ecart` (radialement) au-dessus de l'interne."""
@@ -292,7 +297,7 @@ def _feuillets(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), abs_: wp.ar
         d = x[p] - c
         r = wp.length(d)
         if r < h and r > 1.0e-9:
-            x[p] = c + d * (h / r)
+            x[p] = c + d * ((r + part * (h - r)) / r)
 
 
 @wp.kernel
@@ -487,11 +492,12 @@ class Coeur:
                        self._f(np.broadcast_to(np.asarray(compression, dtype=float), a.shape)[ordre]),
                        [(int(d), int(f - d)) for d, f in zip(bornes[:-1], bornes[1:]) if f > d], int(passes))
 
-    def definir_pression(self, triangles, origine, gamma, part_volume, poids=None):
+    def definir_pression(self, triangles, origine, gamma, part_volume, poids=None, depart=None):
         """Membrane remplie : le volume (compté depuis `origine`, point fixe) tend vers
-        `part_volume` × volume de départ ; `gamma` (dyn/cm³) : poids volumique du contenu."""
+        `part_volume` × volume de départ (`depart` : positions de départ, sinon les positions
+        actuelles) ; `gamma` (dyn/cm³) : poids volumique du contenu."""
         T = np.ascontiguousarray(triangles, dtype=np.int32)
-        X = self.x.numpy().astype(float)
+        X = self.x.numpy().astype(float) if depart is None else np.asarray(depart, dtype=float)
         o = np.asarray(origine, dtype=float)
         V = float(np.einsum("ij,ij->i", X[T[:, 0]] - o, np.cross(X[T[:, 1]] - o, X[T[:, 2]] - o)).sum() / 6.0)
         if V < 0:                                           # normales vers l'extérieur
@@ -524,11 +530,13 @@ class Coeur:
             septum=float(septum), rayon_cordon=float(rayon_cordon), marge=float(marge))
 
     def definir_obstacle(self, points, triangles, marge, frottement=0.3, portee=3.0):
-        """`marge` (n,) : distance minimale de chaque particule à l'obstacle ; ≤ 0 : pas de contact."""
+        """`marge` (n,) : distance minimale de chaque particule à l'obstacle ; ≤ 0 : pas de contact.
+        `frottement` : nombre ou tableau par particule."""
         self._maillage = wp.Mesh(points=self._f(points, wp.vec3),
                                  indices=wp.array(np.ascontiguousarray(triangles, dtype=np.int32).ravel(),
                                                   dtype=int, device=self.dev))
-        self.obstacle = (self._maillage.id, float(portee), float(frottement))
+        self.obstacle = (self._maillage.id, float(portee),
+                         self._f(np.broadcast_to(np.asarray(frottement, dtype=float), (self.n,))))
         self.marge = self._f(marge)
 
     def distance_obstacle(self, points):
@@ -539,20 +547,28 @@ class Coeur:
         wp.launch(_distance, len(points), [self.obstacle[0], P, self.obstacle[1], d, nrm], device=self.dev)
         return d.numpy().astype(float), nrm.numpy().astype(float)
 
-    def definir_contact_soi(self, rayon, ecart_repos=None, periode=6, fixes=True):
-        """Sphères de rayon `rayon` ; les paires plus proches que `ecart_repos` au repos sont
-        ignorées (voisines sur la peau). `fixes` : les particules fixes repoussent aussi."""
+    def definir_contact_soi(self, rayon, ecart_repos=None, periode=6, fixes=True, groupe=None):
+        """Sphères de rayon `rayon` (nombre ou tableau par particule ; 0 : pas de contact) ; dans
+        un même `groupe` (tableau d'entiers, 0 par défaut), les paires plus proches que
+        `ecart_repos` au repos sont ignorées (voisines sur la peau). `fixes` (booléen, ou un par
+        groupe) : les particules fixes repoussent aussi."""
         m = 128
-        self.soi = dict(grille=wp.HashGrid(m, m, m, device=self.dev), rayon=float(rayon),
-                        ecart=float(3.0 * rayon if ecart_repos is None else ecart_repos),
-                        periode=int(periode), fixes=int(bool(fixes)))
+        r = np.broadcast_to(np.asarray(rayon, dtype=float), (self.n,))
+        e = 3.0 * r if ecart_repos is None else np.broadcast_to(np.asarray(ecart_repos, dtype=float), (self.n,))
+        g = np.zeros(self.n, dtype=np.int32) if groupe is None else np.asarray(groupe, dtype=np.int32)
+        fx = np.atleast_1d(np.asarray(fixes, dtype=np.int32))
+        fx = np.broadcast_to(fx, (int(g.max()) + 1,)) if len(fx) == 1 else fx
+        self.soi = dict(grille=wp.HashGrid(m, m, m, device=self.dev), rayon=self._f(r), r_max=float(r.max()),
+                        ecart=self._f(e), groupe=wp.array(g, dtype=int, device=self.dev),
+                        fixes=wp.array(np.ascontiguousarray(fx), dtype=int, device=self.dev),
+                        periode=int(periode))
 
-    def definir_feuillets(self, stations, tangentes, s0, ds, abscisses, nt, nphi, ecart, exclus):
+    def definir_feuillets(self, stations, tangentes, s0, ds, abscisses, nt, nphi, ecart, exclus, part=1.0):
         """Manchon à deux feuillets (les nt × nφ premières particules, rangées le long de l'axe
         donné par ses stations régulières) : ordre radial des feuillets tenu à chaque pas."""
         self.feuillets = dict(C=self._f(stations, wp.vec3), T=self._f(tangentes, wp.vec3), s0=float(s0),
                               ds=float(ds), a=self._f(abscisses), nt=int(nt), nphi=int(nphi),
-                              ecart=float(ecart), exclus=int(exclus))
+                              ecart=float(ecart), exclus=int(exclus), part=float(part))
 
     # ---------------------------------------------------------------- résolution
     def resoudre(self, pas=2000, dt=1.0 / 600.0, amorti=0.985, seuil=0.02, controle=100,
@@ -590,9 +606,10 @@ class Coeur:
             if self.soi:
                 s = self.soi
                 if (fait - 1) % s["periode"] == 0:
-                    s["grille"].build(self.x, 2.0 * s["rayon"])
+                    s["grille"].build(self.x, 2.0 * s["r_max"])
                 wp.launch(_contact_soi, self.n, [self.x, self.w, self.repos, s["grille"].id, s["rayon"],
-                                                 s["ecart"], s["fixes"], self.delta], device=dev)
+                                                 s["r_max"], s["ecart"], s["groupe"], s["fixes"], self.delta],
+                          device=dev)
                 wp.launch(_appliquer, self.n, [self.x, self.w, self.delta, 1.0, pas_max], device=dev)
             if self.corps:
                 k = self.corps
@@ -602,7 +619,8 @@ class Coeur:
             if self.feuillets:
                 q = self.feuillets
                 wp.launch(_feuillets, q["nphi"], [self.x, self.w, q["a"], q["C"], q["T"], q["s0"], q["ds"],
-                                                  q["nt"], q["nphi"], q["ecart"], q["exclus"]], device=dev)
+                                                  q["nt"], q["nphi"], q["ecart"], q["exclus"], q["part"]],
+                          device=dev)
             if self.obstacle:
                 wp.launch(_contact_obstacle, self.n, [self.x, self.w, self.x_avant, self.marge, maillage,
                                                       portee, self.obstacle[2]], device=dev)
@@ -631,3 +649,78 @@ class Coeur:
             raise FloatingPointError("cœur physique : simulation divergente")
         C = self.corps["c"].numpy().astype(np.float64) if self.corps else None
         return X, C, fait, vmax
+
+
+# =========================================================================== assemblage
+@dataclass
+class Partie:
+    """Un morceau de peau (sac, manchon…) décrit pour le cœur, indices locaux. Plusieurs
+    parties sont résolues ensemble par `assembler` : mêmes pas, contacts entre elles."""
+    X: np.ndarray                       # (n, 3) positions de départ
+    w: np.ndarray                       # (n,) inverses des masses (0 : fixe)
+    g_rel: np.ndarray                   # (n,) pesanteur relative
+    repos: np.ndarray | None = None     # (n, 3) positions matérielles (exclusion du contact soi)
+    ressorts: tuple | None = None       # (a, b, l0, k_t, k_c)
+    raides: tuple | None = None         # (a, b, l0, compression)
+    marge: np.ndarray | float = 0.0     # distance minimale à l'obstacle (≤ 0 : pas de contact)
+    frottement: float = 0.3
+    rayon_soi: np.ndarray | float = 0.0
+    ecart_soi: np.ndarray | float = 0.0
+    fixes_soi: bool = True
+    pression: dict | None = None        # triangles, origine, gamma, part_volume, poids
+    corps: dict | None = None           # arguments de Coeur.definir_corps (cordon_actif local)
+    feuillets: dict | None = None       # arguments de Coeur.definir_feuillets (partie en tête)
+
+
+def assembler(parties, pesanteur, obstacle=None, passes_raides=6):
+    """Un seul `Coeur` pour toutes les parties. `obstacle` : (points, triangles) commun.
+    Renvoie (coeur, décalages des parties)."""
+    deb = np.concatenate([[0], np.cumsum([len(q.X) for q in parties])])
+    n = int(deb[-1])
+    cat = lambda f: np.concatenate([np.broadcast_to(np.asarray(f(q), dtype=float), (len(q.X),))  # noqa: E731
+                                    for q in parties])
+    X = np.concatenate([q.X for q in parties])
+    coeur = Coeur(X, cat(lambda q: q.w), cat(lambda q: q.g_rel), pesanteur=pesanteur)
+    repos = np.concatenate([q.X if q.repos is None else q.repos for q in parties])
+    coeur.repos.assign(np.ascontiguousarray(repos, dtype=np.float32))
+
+    def ressorts(cle):
+        champs = [(getattr(q, cle), o) for q, o in zip(parties, deb[:-1]) if getattr(q, cle) is not None]
+        if not champs:
+            return None
+        return [np.concatenate([np.asarray(c[k]) + (o if k < 2 else 0) for c, o in champs])
+                for k in range(len(champs[0][0]))]
+    r = ressorts("raides")
+    if r is not None:
+        coeur.definir_ressorts_raides(r[0], r[1], r[2], compression=r[3], passes=passes_raides)
+    r = ressorts("ressorts")
+    if r is not None:
+        coeur.definir_ressorts(*r)
+    if obstacle is not None:
+        coeur.definir_obstacle(obstacle[0], obstacle[1], cat(lambda q: q.marge),
+                               frottement=cat(lambda q: q.frottement))
+    rayon = cat(lambda q: q.rayon_soi)
+    if rayon.max() > 0:
+        coeur.definir_contact_soi(rayon, ecart_repos=cat(lambda q: q.ecart_soi), periode=4,
+                                  fixes=[int(q.fixes_soi) for q in parties],
+                                  groupe=np.repeat(np.arange(len(parties)), np.diff(deb)))
+    for q, o in zip(parties, deb[:-1]):
+        if q.pression is not None:
+            pr = dict(q.pression)
+            poids = np.zeros(n)
+            poids[o:o + len(q.X)] = pr.pop("poids", 1.0)
+            dep = pr.pop("depart", None)
+            if dep is not None:
+                tout = X.copy()
+                tout[o:o + len(q.X)] = dep
+                dep = tout
+            coeur.definir_pression(np.asarray(pr.pop("triangles")) + o, poids=poids, depart=dep, **pr)
+        if q.corps is not None:
+            c = dict(q.corps)
+            actif = np.zeros(n)
+            actif[o:o + len(q.X)] = c.pop("cordon_actif", 1.0)
+            coeur.definir_corps(cordon_actif=actif, **c)
+        if q.feuillets is not None:
+            assert o == 0, "la partie à feuillets doit venir en tête"
+            coeur.definir_feuillets(**q.feuillets)
+    return coeur, deb
