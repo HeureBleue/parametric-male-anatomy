@@ -11,6 +11,7 @@ Pendant qu'on fait glisser un curseur, le modèle est reconstruit à résolution
 """
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import sys
@@ -19,11 +20,13 @@ import time
 import traceback
 from pathlib import Path
 
+import numpy as np
+
 from PySide6.QtCore import QObject, QProcess, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHeaderView, QLabel, QMainWindow,
                                QMenu, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QToolBar,
-                               QToolButton, QVBoxLayout,
+                               QProgressBar, QToolButton, QVBoxLayout,
                                QWidget)
 from pyvistaqt import QtInteractor
 
@@ -31,6 +34,8 @@ from .. import __version__
 from ..fichiers import favoris as FV
 from ..fichiers import images as fimages
 from ..fichiers import maillages, parametres_json
+from ..physique import suivi
+from .organisation import REQUIS_PAR_COEUR, SANS_EFFET_AVEC_COEUR
 from ..geometrie import construire_modele
 from ..geometrie.maillage import bilan_qualite
 from ..i18n import langue, tr
@@ -53,6 +58,9 @@ journal = logging.getLogger("modeleur3d")
 
 
 # =========================================================================== annulation
+ANNULE = ("annulé", "")       # résultat d'un calcul arrêté par l'utilisateur
+
+
 class CommandeReglage(QUndoCommand):
     """Changement d'un réglage ; les changements rapprochés d'un même réglage fusionnent."""
 
@@ -141,6 +149,13 @@ class FenetrePrincipale(QMainWindow):
         self._resultat = None
         self._signaux = _Signaux()
         self._signaux.fini.connect(self._sur_construit)
+        # cœur physique : calculé à la demande ; dernier modèle de chaque sorte pour « avant / après »
+        self._calcul_physique = False
+        self._sorte_affichee = "ancien"
+        self._paire = {}                         # {"cle": réglages, "ancien": modèle, "physique": modèle}
+        self._minuteur_suivi = QTimer(self)
+        self._minuteur_suivi.setInterval(150)
+        self._minuteur_suivi.timeout.connect(self._maj_suivi)
         self._fil = threading.Thread(target=self._travailler, name="geometrie", daemon=True)
         self._fil.start()
         self._minuteur_mesures = QTimer(self)
@@ -186,6 +201,8 @@ class FenetrePrincipale(QMainWindow):
         self.panneau.defautModeleDemande.connect(self.definir_defaut_modele)
         self.panneau.defautModeleOublie.connect(self.oublier_defaut_modele)
         self.panneau.verrouChange.connect(lambda *_: self._marquer(True))
+        self.panneau.calculDemande.connect(self.calculer_physique)
+        self.panneau.comparaisonDemandee.connect(self.basculer_avant_apres)
         d = QDockWidget(tr("Paramètres du modèle"), self)
         d.setObjectName("dock_parametres")
         d.setWidget(self.panneau)
@@ -311,6 +328,9 @@ class FenetrePrincipale(QMainWindow):
         act.toggled.connect(self.definir_apercu_glissement)
         m.addAction(act)
         self.act_apercu = act
+        m.addSeparator()
+        self._action(m, "Calculer la physique", self.calculer_physique, "F5")
+        self._action(m, "Avant / après la physique", self.basculer_avant_apres, "F6")
 
         m = mb.addMenu(tr("&Vue"))
         barre = QToolBar(tr("Vues"), self)
@@ -458,6 +478,17 @@ class FenetrePrincipale(QMainWindow):
         self.lab_alerte.setObjectName("alerte")
         sb.addWidget(self.lab_info)
         sb.addWidget(self.lab_alerte, 1)
+        # cœur physique : état (à jour ou non), progression du calcul, arrêt
+        self.lab_physique = QLabel()
+        self.barre_calcul = QProgressBar()
+        self.barre_calcul.setMaximumWidth(140)
+        self.barre_calcul.setTextVisible(False)
+        self.btn_annuler = QPushButton(tr("Annuler"))
+        self.btn_annuler.clicked.connect(self.annuler_calcul)
+        for w in (self.lab_physique, self.barre_calcul, self.btn_annuler):
+            sb.addPermanentWidget(w)
+        self.barre_calcul.hide()
+        self.btn_annuler.hide()
 
     # ------------------------------------------------------------------ paramètres
     def _sur_valeur(self, groupe, cle, valeur):
@@ -465,6 +496,9 @@ class FenetrePrincipale(QMainWindow):
         if avant == valeur:
             return
         self.pile.push(CommandeReglage(self, groupe, cle, avant, valeur))
+        if (groupe, cle) == ("scrotum", "coeur") and valeur:      # le cœur a besoin de ces deux modèles
+            for g, c in REQUIS_PAR_COEUR:
+                self._sur_valeur(g, c, True)
 
     def _sur_glissement(self, actif):
         self._glisse = actif
@@ -545,6 +579,7 @@ class FenetrePrincipale(QMainWindow):
 
     def planifier(self):
         self.panneau_schemas.definir_params(self.params)
+        self._maj_sans_effet()
         self._minuteur.start()
 
     def _basculer_scrotum(self, oui):
@@ -574,6 +609,7 @@ class FenetrePrincipale(QMainWindow):
     # pendant un calcul sont fusionnées : seule la plus récente est calculée ensuite.
     def _reconstruire(self, recentrer=False):
         p = self.params.copie()                  # le fil de travail ne voit jamais les réglages bouger
+        p.scrotum.coeur = False                  # le cœur physique ne se calcule qu'à la demande (F5)
         self._synchroniser_barre()               # annuler/rétablir : la barre suit tout de suite
         apercu = self._glisse and self.apercu_pendant_glissement and self._derniere_duree > 25.0
         if apercu:
@@ -600,8 +636,11 @@ class FenetrePrincipale(QMainWindow):
                 return
             p, apercu, _ = demande
             t0 = time.perf_counter()
+            suivi.demarrer()
             try:
                 res = (construire_modele(p, apercu=apercu), None)
+            except suivi.Annulation:
+                res = (None, ANNULE)
             except Exception as exc:  # le programme ne doit jamais tomber sur un réglage
                 res = (None, (str(exc), traceback.format_exc()))   # sans les cadres de pile
             # le résultat passe par un attribut, pas par le signal : un objet Python transmis
@@ -610,6 +649,103 @@ class FenetrePrincipale(QMainWindow):
                 self._resultat = (demande, res, time.perf_counter() - t0)
             del res, demande, p
             self._signaux.fini.emit()
+
+    # ------------------------------------------------------------------ cœur physique
+    def _cle_reglages(self, p=None):
+        """Réglages sans l'interrupteur du cœur : mêmes réglages → même paire avant / après."""
+        d = (p or self.params).vers_dict()
+        d["scrotum"] = {k: v for k, v in d["scrotum"].items() if k != "coeur"}
+        return json.dumps(d, sort_keys=True)
+
+    def _memoriser(self, p, modele, physique):
+        cle = self._cle_reglages(p)
+        if self._paire.get("cle") != cle:
+            self._paire = {"cle": cle}
+        self._paire["physique" if physique else "ancien"] = modele
+        self._sorte_affichee = "physique" if physique else "ancien"
+
+    def _maj_sans_effet(self):
+        raisons = {}
+        if self.params.scrotum.coeur:
+            for k in SANS_EFFET_AVEC_COEUR:
+                raisons[k] = tr("Sans effet avec le cœur physique.")
+            for k in REQUIS_PAR_COEUR:
+                raisons[k] = tr("Nécessaire au cœur physique.")
+        self.panneau.definir_sans_effet(raisons)
+        self._maj_etat_physique()
+
+    def _maj_etat_physique(self):
+        if self._calcul_physique:
+            return
+        if not self.params.scrotum.coeur:
+            texte = ""
+        elif self._sorte_affichee == "physique" and self._paire.get("cle") == self._cle_reglages():
+            texte = tr("Physique à jour")
+        else:
+            texte = tr("Physique non à jour — Calculer (F5)")
+        self.lab_physique.setText(texte)
+
+    def calculer_physique(self):
+        """Lance le calcul du cœur physique avec les réglages actuels (suivi et arrêt dans la
+        barre d'état). Le modèle affiché reste en place jusqu'au résultat."""
+        if not self.params.scrotum.coeur:
+            self.statusBar().showMessage(tr("Cochez « Cœur physique » (onglet Physique) pour calculer."), 5000)
+            return
+        if self._calcul_physique:
+            return
+        self._minuteur.stop()
+        p = self.params.copie()
+        self._calcul_physique = True
+        self.barre_calcul.setRange(0, 0)
+        self.barre_calcul.show()
+        self.btn_annuler.show()
+        self.btn_annuler.setEnabled(True)
+        self.lab_physique.setText(tr("Calcul physique…"))
+        self._minuteur_suivi.start()
+        demande = (p, False, False)
+        if self._occupe:
+            self._en_attente = demande
+        else:
+            self._lancer(demande)
+
+    def annuler_calcul(self):
+        suivi.annuler()
+        self.btn_annuler.setEnabled(False)
+
+    def _fin_calcul_physique(self):
+        self._calcul_physique = False
+        self._minuteur_suivi.stop()
+        self.barre_calcul.hide()
+        self.btn_annuler.hide()
+
+    def _maj_suivi(self):
+        e = suivi.lire()
+        if e["passes"]:
+            self.barre_calcul.setRange(0, e["passes"])
+            self.barre_calcul.setValue(e["passe"])
+            texte = tr("Calcul physique : passe {k}/{n}", k=e["passe"], n=e["passes"])
+            if e["ecart"] is not None:
+                texte += " · " + tr("écart d'axe {deg}°", deg=f"{np.degrees(e['ecart']):.1f}")
+            self.lab_physique.setText(texte)
+
+    def basculer_avant_apres(self):
+        """Montre l'autre modèle (ancien ↔ cœur physique) pour les mêmes réglages ; le calcule
+        s'il n'est pas en mémoire."""
+        if not self.params.scrotum.coeur:
+            self.statusBar().showMessage(tr("Cochez « Cœur physique » (onglet Physique) pour comparer."), 5000)
+            return
+        cible = "ancien" if self._sorte_affichee == "physique" else "physique"
+        a_jour = self._paire.get("cle") == self._cle_reglages()
+        if a_jour and cible in self._paire:
+            self._sorte_affichee = cible
+            self._afficher_modele(self._paire[cible], False, False, 0.0)
+            self._maj_etat_physique()
+            self.statusBar().showMessage(tr("Affiché : cœur physique") if cible == "physique"
+                                         else tr("Affiché : ancien modèle"), 4000)
+        elif cible == "physique":
+            self.calculer_physique()
+        else:
+            self.planifier()
 
     def construction_en_cours(self):
         return self._occupe or self._en_attente is not None or self._minuteur.isActive()
@@ -632,13 +768,21 @@ class FenetrePrincipale(QMainWindow):
         (p, apercu, recentrer), (modele, erreur), duree = resultat
         self._occupe = False
         suivante, self._en_attente = self._en_attente, None
-        if erreur is not None:
+        physique = bool(p.scrotum.coeur) and not apercu
+        if physique:
+            self._fin_calcul_physique()
+        if erreur is ANNULE:
+            self.statusBar().showMessage(tr("Calcul physique annulé (modèle précédent conservé)."), 5000)
+        elif erreur is not None:
             exc, trace = erreur
             journal.error("Échec de reconstruction : %s\n%s", exc, trace)
             self.lab_alerte.setText(tr("Erreur de construction : {exc} (dernier modèle conservé)", exc=exc))
         elif suivante is None or not suivante[1] or apercu:
             # (un calcul complet périmé reste affiché tant que le suivant n'est qu'un aperçu)
+            if not apercu:
+                self._memoriser(p, modele, physique)
             self._afficher_modele(modele, apercu, recentrer or (suivante is not None and suivante[2]), duree)
+            self._maj_etat_physique()
         if suivante is not None:
             self._lancer(suivante)
 

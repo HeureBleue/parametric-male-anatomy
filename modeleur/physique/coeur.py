@@ -29,6 +29,8 @@ import os
 import numpy as np
 import warp as wp
 
+from . import suivi as _suivi
+
 wp.config.quiet = True
 _PRET = False
 
@@ -528,6 +530,7 @@ class Coeur:
                                                 k["cote"], k["septum"], k["rayon"], self.g, min(amorti, 0.9), dt,
                                                 k["delta_obst"], k["compte_obst"], self.vmax], device=dev)
             if fait % controle == 0:
+                _suivi.verifier()                      # arrêt demandé par l'utilisateur
                 vmax = float(self.vmax.numpy()[0])
                 if suivi:
                     suivi(fait, vmax)

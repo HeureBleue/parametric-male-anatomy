@@ -12,12 +12,12 @@ et enregistrés avec le modèle.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QFormLayout, QLineEdit, QMenu, QScrollArea, QTabWidget, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLineEdit, QMenu, QPushButton, QScrollArea, QTabWidget,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import parametres as P
 from ..i18n import tr
-from .organisation import ONGLETS
+from .organisation import ONGLETS, POSTURES
 from .widgets import Case, Curseur, Section, etiquette, icone_cadenas, icone_epingle
 
 COULEUR_ICONE, COULEUR_ACTIVE = "#9aa4b2", "#e3a63b"
@@ -60,6 +60,8 @@ class PanneauParametres(QWidget):
     defautModeleDemande = Signal(list, str)     # fixer les valeurs actuelles comme défaut du modèle
     defautModeleOublie = Signal(list, str)
     verrouChange = Signal(str, bool)            # titre de la section, verrouillée
+    calculDemande = Signal()                    # bouton « Calculer » (cœur physique)
+    comparaisonDemandee = Signal()              # bouton « Avant / après »
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,6 +76,8 @@ class PanneauParametres(QWidget):
         self._cles_section: dict[str, list] = {}
         self._boutons_section: dict[str, tuple] = {}    # cadenas, épingle, ↺
         self._verrous: set[str] = set()
+        self._sans_effet: dict[tuple[str, str], str] = {}   # réglage grisé → raison
+        self._aides: dict[tuple[str, str], str] = {}
         self._defauts: dict[tuple[str, str], object] = {}
         self._minuteur_sortie = QTimer(self)
         self._minuteur_sortie.setSingleShot(True)
@@ -140,6 +144,8 @@ class PanneauParametres(QWidget):
         form.setVerticalSpacing(3)
         form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)      # panneau étroit : curseur sous le libellé
+        if titre == "Posture du corps":
+            form.addRow(self._boutons_posture())
         for g, cle in cles:
             meta = P.definition(g, cle)
             if meta["type"] == "bool":
@@ -159,13 +165,70 @@ class PanneauParametres(QWidget):
                 if obj is not None:
                     obj.installEventFilter(filtre)
             self.widgets[(g, cle)] = w
+            self._aides[(g, cle)] = _aide(meta)
             self.textes[(g, cle)] = (f"{meta['libelle']} {P.notation_texte(meta)} {meta.get('cote', '')} "
                                      f"{cle} {titre} {tr(titre)}").lower()
             self.lignes[(g, cle)] = (lab, w, form)
             self._place[(g, cle)] = (i_onglet, titre)
+        if titre == "Cœur physique":
+            form.addRow(self._boutons_calcul())
         self.sections[titre] = sec
         self._maj_boutons(titre)
         return sec
+
+    def _boutons_posture(self):
+        """Postures du corps : un clic règle les deux angles de la pesanteur."""
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+        self.boutons_posture = []
+        for nom, incl, roulis in POSTURES:
+            b = QPushButton(tr(nom))
+            b.clicked.connect(lambda _=False, i=incl, r=roulis: self._poser(i, r))
+            lay.addWidget(b)
+            self.boutons_posture.append(b)
+        return w
+
+    def _poser(self, inclinaison, roulis):
+        self.valeurModifiee.emit("posture", "gravite_inclinaison", inclinaison)
+        self.valeurModifiee.emit("posture", "gravite_roulis", roulis)
+
+    def _boutons_calcul(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+        self.btn_calculer = QPushButton(tr("Calculer (F5)"))
+        self.btn_calculer.setToolTip(tr("Lance le calcul physique avec les réglages actuels. En attendant, "
+                                        "la vue montre l'ancien modèle, plus rapide."))
+        self.btn_calculer.clicked.connect(lambda _=False: self.calculDemande.emit())
+        self.btn_comparer = QPushButton(tr("Avant / après (F6)"))
+        self.btn_comparer.setToolTip(tr("Bascule entre l'ancien modèle et le cœur physique, sur les mêmes réglages."))
+        self.btn_comparer.clicked.connect(lambda _=False: self.comparaisonDemandee.emit())
+        lay.addWidget(self.btn_calculer)
+        lay.addWidget(self.btn_comparer)
+        return w
+
+    def definir_sans_effet(self, raisons: dict):
+        """Grise les réglages {(groupe, clé): raison} (sans effet pour l'instant) ; les autres
+        retrouvent leur état, verrou de section compris."""
+        if raisons == self._sans_effet:
+            return
+        touches = set(raisons) | set(self._sans_effet)
+        self._sans_effet = dict(raisons)
+        for k in touches:
+            if k not in self.lignes:
+                continue
+            lab, w, _ = self.lignes[k]
+            actif = k not in raisons and self._place[k][1] not in self._verrous
+            aide = self._aides.get(k, "")
+            if k in raisons:
+                aide = (aide + "\n\n" if aide else "") + raisons[k]
+            for x in (lab, w):
+                if x is not None:
+                    x.setEnabled(actif)
+                    x.setToolTip(aide)
 
     # ------------------------------------------------------------------ verrous et défauts du modèle
     def verrouiller(self, titre, oui=True):
@@ -182,7 +245,7 @@ class PanneauParametres(QWidget):
             lab, w, _ = self.lignes[k]
             for x in (lab, w):
                 if x is not None:
-                    x.setEnabled(not oui)
+                    x.setEnabled(not oui and k not in self._sans_effet)
         self._maj_boutons(titre)
         self.verrouChange.emit(titre, oui)
 

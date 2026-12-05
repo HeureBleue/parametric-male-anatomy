@@ -40,7 +40,7 @@ ONGLETS = [
     ]),
     ("Peau", "Prépuce et veines superficielles (planche F)", [
         ("Prépuce", True, [
-            ("prepuce", "present"), ("prepuce", "physique"), ("prepuce", "ouverture"),
+            ("prepuce", "present"), ("prepuce", "ouverture"),
             ("prepuce", "couverture"),
             ("prepuce", "manipulation"), ("prepuce", "epaisseur"),
             ("prepuce", "debord"), ("prepuce", "forme_bout"), ("prepuce", "orifice")]),
@@ -54,28 +54,36 @@ ONGLETS = [
         ("Ancien mode « peau continue »", False, [
             ("prepuce", "peau_continue"), ("prepuce", "longueur_peau")]),
     ]),
-    ("Posture", "Érection, élévation, courbures et torsion (planche G)", [
+    ("Physique", "Cœur physique, posture du corps, érection et tissus du sac", [
+        ("Cœur physique", True, [
+            ("scrotum", "coeur"), ("scrotum", "qualite")]),
+        ("Posture du corps", True, [
+            ("posture", "gravite_inclinaison"), ("posture", "gravite_roulis")]),
         ("Érection (physique)", True, [
             ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
-            ("erection", "rapport_gland"), ("erection", "tonus"), ("erection", "souplesse_peau"),
-            ("erection", "plis_peau"), ("erection", "couplage")]),
+            ("erection", "rapport_gland"), ("erection", "tonus")]),
+        ("Tissus du sac", True, [
+            ("scrotum", "contraction"), ("scrotum", "plenitude"), ("scrotum", "sillon"),
+            ("scrotum", "epaisseur_tissu"), ("scrotum", "relachement"), ("scrotum", "attache_verge")]),
+        ("Ancien modèle", False, [
+            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("erection", "couplage"),
+            ("prepuce", "physique"), ("erection", "souplesse_peau"), ("erection", "plis_peau")]),
+    ]),
+    ("Posture", "Élévation, courbures et torsion (planche G)", [
         ("Orientation", True, [
-            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut"),
-            ("posture", "gravite_inclinaison"), ("posture", "gravite_roulis")]),
+            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
         ("Courbure latérale et torsion", True, [
             ("posture", "courbure_laterale"), ("posture", "position_courbure_laterale"),
             ("posture", "etendue_courbure_laterale"), ("posture", "torsion")]),
     ]),
-    ("Scrotum", "Sac, testicules, tissu et socle pubien (planches H et I)", [
+    ("Scrotum", "Sac, testicules et socle pubien (planches H et I)", [
         ("Sac", True, [
             ("scrotum", "present"), ("scrotum", "largeur"), ("scrotum", "hauteur"), ("scrotum", "profondeur"),
-            ("scrotum", "col"), ("scrotum", "abaissement"), ("scrotum", "avancee"), ("scrotum", "relachement")]),
+            ("scrotum", "col"), ("scrotum", "abaissement"), ("scrotum", "avancee")]),
         ("Testicules", True, [
             ("scrotum", "testicule_longueur"), ("scrotum", "testicule_diametre"), ("scrotum", "ecartement"),
-            ("scrotum", "asymetrie"), ("scrotum", "sillon")]),
+            ("scrotum", "asymetrie")]),
         ("Peau et tissu", True, [
-            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("scrotum", "coeur"), ("scrotum", "attache_verge"),
-            ("scrotum", "epaisseur_tissu"), ("scrotum", "contraction"), ("scrotum", "plenitude"),
             ("scrotum", "rides")]),
         ("Socle pubien", False, [
             ("socle", "present"), ("socle", "rayon_raccord"), ("socle", "demi_largeur"),
@@ -109,3 +117,12 @@ def verifier():
     en_trop = sorted(set(rangees) - set(attendues))
     doublons = sorted({k for k in rangees if rangees.count(k) > 1})
     return manquantes, en_trop, doublons
+
+
+# Réglages sans effet quand le cœur physique est actif (grisés dans le panneau).
+SANS_EFFET_AVEC_COEUR = [("scrotum", "rides"), ("erection", "couplage")]
+# Réglages dont le cœur a besoin : cochés d'office et grisés.
+REQUIS_PAR_COEUR = [("scrotum", "physique"), ("scrotum", "peau_unique")]
+# Postures du corps : (libellé, inclinaison, roulis) en degrés.
+POSTURES = [("Debout", 0.0, 0.0), ("Sur le dos", 90.0, 0.0), ("Sur le ventre", -90.0, 0.0),
+            ("Côté gauche", 0.0, 90.0), ("Côté droit", 0.0, -90.0)]

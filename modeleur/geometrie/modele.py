@@ -141,6 +141,7 @@ def _coupler_coeur(p0, p, etat):
     s'accordent. À chaque passe : verge → sac contre cette verge → poutre contre ce sac, le
     pubis et les cuisses. On s'arrête quand l'axe ne bouge plus ; les paramètres rendus sont
     ceux de la dernière verge construite (la passe finale reprend alors tout du cache)."""
+    from ..physique import suivi
     from ..physique.coeur import Distance
     from ..physique.sac import pesanteur, resimuler, surface_fermee
     from ..physique.tige import Contact
@@ -148,13 +149,15 @@ def _coupler_coeur(p0, p, etat):
     from .scrotum import Paroi
     g = pesanteur(p0.posture)
     passes = []
-    for k in range(PASSES_COEUR):
+    nb = PASSES_COEUR[int(np.clip(p0.scrotum.qualite, 0, 2))]
+    for k in range(nb):
+        suivi.signaler(passe=k + 1, passes=nb, ecart=passes[-1] if passes else None)
         rv = construire_verge(p)
         simuler_peau(rv.piece, rv.infos, etat, p)
         q = p.copie()
         q.scrotum.rides = 0.0
         nappe = construire_peau_unique(rv, construire_scrotum(p, rv.infos), q)
-        resimuler(nappe, rv, p, pas=None if k == PASSES_COEUR - 1 else 1500)
+        resimuler(nappe, rv, p, pas=None if k == nb - 1 else 1500)
         contact = Contact(Distance(*surface_fermee(nappe)), Paroi(rv.infos))
         p_n, etat_n = appliquer_erection(p0, contact3d=contact, pesanteur=g,
                                          depart=getattr(etat, "increments", None))
@@ -187,7 +190,7 @@ def _ecart_lacet(pa, pb):
     return float(np.max(np.abs(ya - yb)))
 
 
-PASSES_COEUR = 6
+PASSES_COEUR = (2, 6, 10)   # selon la qualité (brouillon, normal, fin)
 ACCORD_COEUR = 0.03    # rad (≈ 1,7°)
 PASSES_COUPLAGE = 4
 ACCORD = 0.01          # rad : l'axe ne bouge plus d'une passe à l'autre

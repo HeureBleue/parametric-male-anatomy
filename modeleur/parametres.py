@@ -482,6 +482,10 @@ class Scrotum:
         "en rides, testicules suspendus à leurs cordons, collisions avec la verge, le pubis et "
         "elle-même, pesanteur de la posture. Calculé au relâchement du curseur (carte graphique "
         "si disponible). Décoché : ancien modèle.")
+    qualite: int = entier(
+        1, 0, 2, "Qualité du calcul",
+        "Cœur physique. 0 : brouillon (2 passes, rapide). 1 : normal (6 passes). 2 : fin (10 passes, "
+        "deux fois plus de pas : plus long, équilibre plus précis).")
     attache_verge: float = reglage(
         1.2, 0.3, 4.0, 0.05, "cm", "Attache sous la verge",
         "Longueur de tige, depuis la racine, sur laquelle la peau du sac remonte (jonction "

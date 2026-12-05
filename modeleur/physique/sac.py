@@ -51,6 +51,7 @@ COL_DEBUT, COL_FIN = 1.0, 3.5 # cm depuis la couture : le col (pas de pression, 
 FLEXION_COL = 8.0             # la peau du col, doublée des enveloppes des cordons, plie moins
 LISSAGE_COL = 600             # passes de diffusion de la forme de départ du col
 LISSAGE_DEBUT, LISSAGE_FIN = 3.0, 6.0   # cm depuis la couture
+PAS_QUALITE = (1500, 6000, 12000)      # pas au plus, selon la qualité (brouillon, normal, fin)
 ANNEAUX_FIXES = 2
 BRUIT = 0.004                 # cm : amorce du flambage (déterministe)
 
@@ -133,7 +134,8 @@ def resimuler(piece, rv, p, suivi=None, pas=None):
     if cle in _CACHE:
         X, C, resume = _CACHE[cle]
     else:
-        X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas or 6000)
+        X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi,
+                                 pas or PAS_QUALITE[int(np.clip(sc.qualite, 0, 2))])
         _CACHE[cle] = (X, C, resume)
     pts = X_piece.copy()
     pts[base:base + n_p] = X[N:]

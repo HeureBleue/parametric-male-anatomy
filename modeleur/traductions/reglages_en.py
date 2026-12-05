@@ -135,6 +135,7 @@ REGLAGES = {
     "scrotum.coeur": ("Physics core (experimental)", "The skin of the sac is a physical object: nearly inextensible membrane, dartos gathering it into rugae, testicles hanging from their cords, collisions with the penis, the pubis and itself, gravity of the posture. Computed when the slider is released (graphics card if available). Unchecked: former model."),
     "posture.gravite_inclinaison": ("Gravity: body tilt", "0°: standing. 90°: lying on the back. −90°: lying face down. 180°: upside down. For now only the physics core (scrotum) takes it into account."),
     "posture.gravite_roulis": ("Gravity: lying on the side", "0°: none. 90°: lying on the left side. −90°: on the right side. For now only the physics core (scrotum) takes it into account."),
+    "scrotum.qualite": ("Computation quality", "Physics core. 0: draft (2 passes, fast). 1: normal (6 passes). 2: fine (10 passes, twice as many steps: slower, more accurate equilibrium)."),
     "scrotum.attache_verge": ("Attachment under the penis", "Length of shaft, from the root, up which the skin of the sac rises (penoscrotal junction)."),
     "scrotum.avancee": ("Forward offset", ""),
     # ---------------------------------------------------------------- internal anatomy
