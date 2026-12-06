@@ -466,6 +466,11 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     aretes, typ = _aretes(nt, nphi)
     Q = np.stack([R0 * np.cos(PHI), R0 * np.sin(PHI), Zmat], axis=-1).reshape(-1, 3)
     repos = np.linalg.norm(Q[aretes[:, 0]] - Q[aretes[:, 1]], axis=1)
+    # flexion et diagonales : repos sur le rayon non serré. Près de l'orifice, le serrage ne
+    # concerne que la bande autour ; sinon, l'orifice ouvert sur la couronne, ces ressorts très
+    # étirés tirent aussi le long de l'axe et plissent la peau en accordéon (anneaux)
+    Q_l = np.stack([R_libre * np.cos(PHI), R_libre * np.sin(PHI), Zmat], axis=-1).reshape(-1, 3)
+    repos = np.where(typ >= 2, np.linalg.norm(Q_l[aretes[:, 0]] - Q_l[aretes[:, 1]], axis=1), repos)
     larg = 2 * np.pi * np.maximum(R0.ravel()[aretes[:, 0]], 0.1) / nphi
     long_ = dz.ravel()[aretes[:, 0]]
     lg = np.where(typ == 0, long_ / repos, np.where(typ == 1, larg / repos, 1.0))
