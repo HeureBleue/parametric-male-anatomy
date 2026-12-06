@@ -150,8 +150,10 @@ class Section(QWidget):
 
     def __init__(self, titre, ouverte=False, parent=None, bouton=None):
         super().__init__(parent)
+        self.setObjectName("section")                    # carte arrondie : apparence.feuille_de_style
+        self.setAttribute(Qt.WA_StyledBackground, True)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(1, 1, 1, 1)
         lay.setSpacing(0)
         self.entete = QToolButton()
         self.entete.setText(titre)

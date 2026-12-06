@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLineEdit, QMenu, QPush
 
 from .. import parametres as P
 from ..i18n import tr
-from .organisation import ONGLETS, POSTURES
+from .organisation import FAMILLES, ONGLETS, POSTURES
 from .widgets import Case, Curseur, Section, etiquette, icone_cadenas, icone_epingle
 
 COULEUR_ICONE, COULEUR_ACTIVE = "#9aa4b2", "#e3a63b"
@@ -34,6 +34,11 @@ def _libelle(meta):
     """Libellé en texte enrichi : nom suivi de la notation du schéma (ou du repère), en bleu."""
     n = P.notation_html(meta) or (meta.get("cote") or "")
     return f"{meta['libelle']}&nbsp;&nbsp;<span style='color:#7db7f0'>{n}</span>" if n else meta["libelle"]
+
+
+def _esperluette(texte):
+    """« & » affiché tel quel dans un titre d'onglet (sinon il souligne la lettre suivante)."""
+    return texte.replace("&", "&&")
 
 
 class _Survol(QObject):
@@ -62,6 +67,7 @@ class PanneauParametres(QWidget):
     verrouChange = Signal(str, bool)            # titre de la section, verrouillée
     calculDemande = Signal()                    # bouton « Calculer » (cœur physique)
     comparaisonDemandee = Signal()              # bouton « Avant / après »
+    pageChangee = Signal(object)                # page visible (onglet de famille ou page ajoutée)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -88,32 +94,113 @@ class PanneauParametres(QWidget):
         racine.setContentsMargins(4, 4, 4, 4)
         racine.setSpacing(4)
         self.filtre = QLineEdit()
+        self.filtre.setObjectName("recherche")
         self.filtre.setPlaceholderText(tr("Rechercher un réglage, une notation (h_d,p) ou un repère (D-3)…"))
         self.filtre.setClearButtonEnabled(True)
         self.filtre.textChanged.connect(self._filtrer)
-        racine.addWidget(self.filtre)
 
-        self.onglets = QTabWidget()
-        self.onglets.setDocumentMode(True)
-        self.onglets.setUsesScrollButtons(True)
-        racine.addWidget(self.onglets, 1)
-        for i, (titre, infobulle, sections) in enumerate(ONGLETS):
-            zone = QScrollArea()
-            zone.setWidgetResizable(True)
-            zone.setFrameShape(QScrollArea.NoFrame)
-            zone.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            interieur = QWidget()
-            lay = QVBoxLayout(interieur)
-            lay.setContentsMargins(0, 2, 0, 0)
-            lay.setSpacing(3)
-            for titre_sec, ouverte, cles in sections:
-                lay.addWidget(self._section(i, titre_sec, ouverte, cles))
-            lay.addStretch(1)
-            zone.setWidget(interieur)
-            self.onglets.addTab(zone, tr(titre))
-            self.onglets.setTabToolTip(i, tr(infobulle))
-            self._titres_onglets.append(tr(titre))
-            self._zones.append(zone)
+        # familles (Forme, Peau & physique, puis pages ajoutées : Apparence) → onglets → sections
+        self.familles = QTabWidget()
+        self.familles.setObjectName("familles")
+        self.familles.setDocumentMode(True)
+        racine.insertWidget(0, self.familles, 1)
+        self._internes: list[QTabWidget] = []           # onglets de chaque famille de réglages
+        self._titres_familles: list[str] = []
+        self._pos_onglet: list[tuple[int, int]] = []    # onglet de ONGLETS → (famille, rang dans la famille)
+        par_titre = {t: (t, info, secs) for t, info, secs in ONGLETS}
+        rang_global = {t: i for i, (t, _, _) in enumerate(ONGLETS)}
+        self._pos_onglet = [(0, 0)] * len(ONGLETS)
+        self._zones = [None] * len(ONGLETS)
+        self._titres_onglets = [tr(t) for t, _, _ in ONGLETS]
+        for i_fam, (titre_fam, info_fam, titres) in enumerate(FAMILLES):
+            page = QWidget()
+            lay_page = QVBoxLayout(page)
+            lay_page.setContentsMargins(0, 4, 0, 0)
+            lay_page.setSpacing(4)
+            interne = QTabWidget()
+            interne.setObjectName("onglets_reglages")
+            interne.setDocumentMode(True)
+            interne.setUsesScrollButtons(True)
+            interne.currentChanged.connect(lambda _i: self._page_changee())
+            lay_page.addWidget(interne, 1)
+            for titre in titres:
+                i = rang_global[titre]
+                _, infobulle, sections = par_titre[titre]
+                zone = QScrollArea()
+                zone.setWidgetResizable(True)
+                zone.setFrameShape(QScrollArea.NoFrame)
+                zone.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                interieur = QWidget()
+                lay = QVBoxLayout(interieur)
+                lay.setContentsMargins(0, 2, 0, 0)
+                lay.setSpacing(5)
+                for titre_sec, ouverte, cles in sections:
+                    lay.addWidget(self._section(i, titre_sec, ouverte, cles))
+                lay.addStretch(1)
+                zone.setWidget(interieur)
+                j = interne.addTab(zone, tr(titre))
+                interne.setTabToolTip(j, tr(infobulle))
+                self._pos_onglet[i] = (i_fam, j)
+                self._zones[i] = zone
+            self.familles.addTab(page, _esperluette(tr(titre_fam)))
+            self.familles.setTabToolTip(i_fam, tr(info_fam))
+            self._internes.append(interne)
+            self._titres_familles.append(tr(titre_fam))
+        self.familles.currentChanged.connect(self._famille_changee)
+        self._famille_changee(0)
+
+    # ------------------------------------------------------------------ familles et pages
+    @property
+    def onglets(self) -> QTabWidget:
+        """Onglets de la famille affichée (la première si la page affichée n'en est pas une)."""
+        i = self.familles.currentIndex()
+        return self._internes[i if 0 <= i < len(self._internes) else 0]
+
+    def _famille_changee(self, i):
+        """La recherche suit la famille affichée ; elle n'a pas de sens sur les pages ajoutées."""
+        if 0 <= i < len(self._internes):
+            lay = self.familles.widget(i).layout()
+            lay.insertWidget(0, self.filtre)
+            self.filtre.show()
+        else:
+            self.filtre.hide()
+        self._page_changee()
+
+    def _page_changee(self):
+        self.pageChangee.emit(self.page_courante())
+
+    def page_courante(self):
+        """Page visible : onglet de la famille affichée, ou page ajoutée (Apparence)."""
+        i = self.familles.currentIndex()
+        if 0 <= i < len(self._internes):
+            return self._internes[i].currentWidget()
+        return self.familles.currentWidget()
+
+    def ajouter_onglet(self, famille, widget, titre, infobulle=""):
+        """Ajoute un onglet libre (Couleurs de peau…) à une famille de réglages."""
+        i_fam = [t for t, _, _ in FAMILLES].index(famille)
+        interne = self._internes[i_fam]
+        j = interne.addTab(widget, tr(titre))
+        if infobulle:
+            interne.setTabToolTip(j, tr(infobulle))
+
+    def ajouter_famille(self, widget, titre, infobulle=""):
+        """Ajoute une famille faite d'une seule page (Apparence)."""
+        i = self.familles.addTab(widget, _esperluette(tr(titre)))
+        if infobulle:
+            self.familles.setTabToolTip(i, tr(infobulle))
+
+    def montrer_page(self, widget):
+        """Affiche une page ajoutée : famille, puis onglet."""
+        for i_fam, interne in enumerate(self._internes):
+            j = interne.indexOf(widget)
+            if j >= 0:
+                self.familles.setCurrentIndex(i_fam)
+                interne.setCurrentIndex(j)
+                return
+        i = self.familles.indexOf(widget)
+        if i >= 0:
+            self.familles.setCurrentIndex(i)
 
     def _section(self, i_onglet, titre, ouverte, cles):
         c, tt = list(cles), tr(titre)
@@ -320,7 +407,9 @@ class PanneauParametres(QWidget):
         if (groupe, cle) not in self._place:
             return
         i, titre = self._place[(groupe, cle)]
-        self.onglets.setCurrentIndex(i)
+        i_fam, j = self._pos_onglet[i]
+        self.familles.setCurrentIndex(i_fam)
+        self._internes[i_fam].setCurrentIndex(j)
         sec = self.sections[titre]
         sec.entete.setChecked(True)
         w = self.widgets[(groupe, cle)]
@@ -345,11 +434,33 @@ class PanneauParametres(QWidget):
             sec.setVisible(touche or not t)
             if t and touche:
                 sec.entete.setChecked(True)
+        par_famille = [0] * len(self._internes)
         for i, titre in enumerate(self._titres_onglets):
-            self.onglets.setTabText(i, f"{titre} ({par_onglet[i]})" if t else titre)
-            self.onglets.setTabEnabled(i, not t or par_onglet[i] > 0)
-        if t and par_onglet[self.onglets.currentIndex()] == 0:
-            for i, n in enumerate(par_onglet):
+            i_fam, j = self._pos_onglet[i]
+            par_famille[i_fam] += par_onglet[i]
+            interne = self._internes[i_fam]
+            interne.setTabText(j, f"{titre} ({par_onglet[i]})" if t else titre)
+            interne.setTabEnabled(j, not t or par_onglet[i] > 0)
+        for i_fam, titre in enumerate(self._titres_familles):
+            self.familles.setTabText(i_fam, _esperluette(f"{titre} ({par_famille[i_fam]})" if t else titre))
+        if not t:
+            return
+        # la famille, puis l'onglet affichés montrent au moins un résultat
+        i_fam = self.familles.currentIndex()
+        if i_fam < len(self._internes) and par_famille[i_fam] == 0:
+            for k, n in enumerate(par_famille):
                 if n:
-                    self.onglets.setCurrentIndex(i)
+                    self.familles.setCurrentIndex(k)    # déplace aussi le champ de recherche
+                    self.filtre.setFocus(Qt.OtherFocusReason)
+                    break
+        i_fam = self.familles.currentIndex()
+        if i_fam >= len(self._internes):
+            return
+        interne = self._internes[i_fam]
+        rangs = {j: i for i, (f, j) in enumerate(self._pos_onglet) if f == i_fam}
+        courant = interne.currentIndex()
+        if courant not in rangs or par_onglet[rangs[courant]] == 0:
+            for j, i in sorted(rangs.items()):
+                if par_onglet[i]:
+                    interne.setCurrentIndex(j)
                     break

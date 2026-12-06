@@ -24,7 +24,7 @@ TEXTES = {
         "Another random first name (list: donnees/prenoms.txt)",
     "Nom du modèle : {nom}": "Model name: {nom}",
     "Ajouter aux favoris": "Add to favorites",
-    "Enregistre le modèle actuel dans l'onglet Favoris": "Saves the current model in the Favorites tab",
+    "Enregistre le modèle actuel dans les favoris": "Saves the current model in the favorites",
     "Enregistrer": "Save",
     "Enregistrer sous…": "Save as…",
     "Importer une image de référence…": "Import a reference image…",
@@ -45,17 +45,33 @@ TEXTES = {
     # ------------------------------------------------------------------ docks
     "Paramètres du modèle": "Model settings",
     "Favoris": "Favorites",
-    "Réglages": "Settings",
-    "Rendu": "Rendering",
     "Schémas": "Diagrams",
     "Mesures": "Measurements",
     "Mesure": "Measurement",
     "Valeur": "Value",
     "Analyser la qualité du maillage": "Analyse mesh quality",
-    # ------------------------------------------------------------------ views toolbar
+    # ------------------------------------------------------------------ view overlays, Favorites menu, preferences
     "Vues": "Views",
-    "Vue :": "View:",
-    "Afficher :": "Show:",
+    "Vue": "View",
+    "Afficher": "Show",
+    "Boutons sur la vue": "Buttons on the view",
+    "F&avoris": "F&avorites",
+    "Gérer les favoris…": "Manage favorites…",
+    "Favori": "Favorite",
+    "Ajouter le modèle aux favoris (son nom est demandé s'il n'a pas encore été choisi)":
+        "Add the model to the favorites (its name is asked for if it has not been chosen yet)",
+    "Vignettes, recherche, renommer, mettre à jour ou supprimer les favoris":
+        "Thumbnails, search, rename, update or delete favorites",
+    "Tous les favoris ({n})…": "All favorites ({n})…",
+    "Préférences": "Preferences",
+    "Préférences…": "Preferences…",
+    "Thème, taille du texte, langue et autres préférences du programme":
+        "Theme, text size, language and other program preferences",
+    "Apparence": "Appearance",
+    "Affichage, matériau, éclairage, image de référence, caméra et comparaison":
+        "Display, material, lighting, reference image, camera and comparison",
+    "Couleurs de peau": "Skin colours",
+    "Couleurs de la peau et zones qui les utilisent": "Skin colours and the zones that use them",
     "Autres vues": "Other views",
     "Plus ▾": "More ▾",
     "Autres points de vue et gros plans": "Other viewpoints and close-ups",
@@ -237,7 +253,13 @@ TEXTES = {
     "Remettre les réglages « {titre} » à leurs valeurs par défaut": "Reset the “{titre}” settings to their default values",
     "Valeur par défaut : {v}": "Default value: {v}",
     "Choisir une couleur": "Choose a colour",
-    # tabs and sections (organisation.py)
+    # tab families, tabs and sections (organisation.py)
+    "Forme": "Shape",
+    "Forme du corps : posture, tige, gland, scrotum et anatomie interne":
+        "Body shape: posture, shaft, glans, scrotum and internal anatomy",
+    "Peau & physique": "Skin & physics",
+    "Prépuce, veines, peau simulée par le cœur physique et couleurs de peau":
+        "Foreskin, veins, skin simulated by the physics core and skin colours",
     "Tige": "Shaft",
     "Longueurs, épaisseurs, largeurs et coupe de la tige (planches A, B et C)":
         "Lengths, thicknesses, widths and cross-section of the shaft (plates A, B and C)",
@@ -249,11 +271,12 @@ TEXTES = {
     "Dessous : frein et V ventral": "Underside: frenulum and ventral V",
     "Méat": "Meatus",
     "Peau": "Skin",
-    "Prépuce et veines superficielles (planche F)": "Foreskin and superficial veins (plate F)",
+    "Prépuce couvrant et rétracté (planche F)": "Covering and retracted foreskin (plate F)",
+    "Veines": "Veins",
+    "Veines superficielles de la verge": "Superficial veins of the penis",
     "Prépuce": "Foreskin",
     "Prépuce rétracté": "Retracted foreskin",
     "Veines superficielles": "Superficial veins",
-    "Ancien mode « peau continue »": "Legacy “continuous skin” mode",
     "Posture": "Posture",
     "Érection, élévation, courbures et torsion (planche G)": "Erection, elevation, curvatures and torsion (plate G)",
     "Érection": "Erection",

@@ -24,10 +24,9 @@ import numpy as np
 
 from PySide6.QtCore import QObject, QProcess, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QUndoCommand, QUndoStack
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHeaderView, QLabel, QMainWindow,
-                               QMenu, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QToolBar,
-                               QProgressBar, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QHeaderView, QLabel, QMainWindow,
+                               QMenu, QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
+                               QTabWidget, QVBoxLayout, QWidget)
 from pyvistaqt import QtInteractor
 
 from .. import __version__
@@ -50,6 +49,7 @@ from .widgets import demander_nom
 from . import apparence
 from .panneau_reglages import PanneauReglages
 from .panneau_rendu import IMAGES, PanneauRendu
+from .superpositions import ColonneSuperposee
 from .schemas import PanneauSchemas
 
 RACINE = Path(__file__).resolve().parents[2]
@@ -101,6 +101,29 @@ class CommandeJeu(QUndoCommand):
 
 
 # =========================================================================== fenêtre
+# disposition des panneaux enregistrée : on l'oublie quand les panneaux changent (Favoris,
+# Réglages et Rendu ne sont plus des panneaux depuis la version 2)
+VERSION_DISPOSITION = 2
+MAX_FAVORIS_MENU = 20
+
+
+def _fenetre_outil(parent, contenu, titre, taille):
+    """Fenêtre non modale qui garde son contenu (Favoris, Préférences)."""
+    d = QDialog(parent)
+    d.setWindowTitle(tr(titre))
+    lay = QVBoxLayout(d)
+    lay.setContentsMargins(4, 4, 4, 4)
+    lay.addWidget(contenu)
+    d.resize(*taille)
+    return d
+
+
+def _montrer(dialogue):
+    dialogue.show()
+    dialogue.raise_()
+    dialogue.activateWindow()
+
+
 class _Signaux(QObject):
     """Résultat du fil de travail, remis à la fenêtre dans le fil de l'interface."""
     fini = Signal()
@@ -133,6 +156,8 @@ class FenetrePrincipale(QMainWindow):
         self.pile.cleanChanged.connect(lambda propre: self._marquer(not propre))
 
         self._construire_docks()
+        for zone in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea):   # panneaux groupés : onglets en haut
+            self.setTabPosition(zone, QTabWidget.North)
         self._construire_menus()
         self._construire_barre_etat()
         self.setAcceptDrops(True)
@@ -164,13 +189,13 @@ class FenetrePrincipale(QMainWindow):
         self._minuteur_mesures.timeout.connect(self._maj_mesures)
 
         self.resize(1500, 950)
-        self._etat_initial = self.saveState()          # pour « Rétablir la disposition des panneaux »
+        self._etat_initial = self.saveState(VERSION_DISPOSITION)          # pour « Rétablir la disposition des panneaux »
         geo = self.reglages.value("geometrie")
         if geo is not None:
             self.restoreGeometry(geo)
         etat = self.reglages.value("etat_fenetre")
         if etat is not None:
-            self.restoreState(etat)
+            self.restoreState(etat, VERSION_DISPOSITION)    # ancienne disposition : ignorée
         self._titre()
         self._reconstruire(recentrer=True)
 
@@ -210,16 +235,12 @@ class FenetrePrincipale(QMainWindow):
         self.addDockWidget(Qt.LeftDockWidgetArea, d)
         self.dock_parametres = d
 
+        # Favoris et Préférences : fenêtres ouvertes depuis la barre de menus
         self.panneau_favoris = PanneauFavoris(self.dossier_favoris)
         self.panneau_favoris.ajoutDemande.connect(self.ajouter_favori)
         self.panneau_favoris.chargementDemande.connect(self.charger_favori)
         self.panneau_favoris.miseAJourDemandee.connect(self.mettre_a_jour_favori)
-        d = QDockWidget(tr("Favoris"), self)
-        d.setObjectName("dock_favoris")
-        d.setWidget(self.panneau_favoris)
-        self.addDockWidget(Qt.LeftDockWidgetArea, d)
-        self.tabifyDockWidget(self.dock_parametres, d)      # onglet à côté des paramètres
-        self.dock_favoris = d
+        self.dialogue_favoris = _fenetre_outil(self, self.panneau_favoris, "Favoris", (420, 560))
 
         self.panneau_reglages = PanneauReglages(self.reglages)
         r = self.panneau_reglages
@@ -229,22 +250,17 @@ class FenetrePrincipale(QMainWindow):
             lambda b: setattr(self, "confirmer_fermeture", self._demande_confirmation and b))
         r.dispositionDemandee.connect(self.retablir_disposition)
         r.redemarrageDemande.connect(self.redemarrer)
-        d = QDockWidget(tr("Réglages"), self)
-        d.setObjectName("dock_reglages")
-        d.setWidget(r)
-        self.addDockWidget(Qt.LeftDockWidgetArea, d)
-        self.tabifyDockWidget(self.dock_favoris, d)         # onglet à côté des favoris
-        self.dock_parametres.raise_()
-        self.dock_reglages = d
+        self.dialogue_preferences = _fenetre_outil(self, r, "Préférences", (460, 620))
 
+        # Apparence (rendu) : troisième famille de la colonne de gauche ; couleurs de peau
+        # rangées avec la peau
         self.panneau_rendu = PanneauRendu(self.scene)
         self.panneau_rendu.reglageScene.connect(lambda: (self._marquer(True), self._synchroniser_barre()))
-        d = QDockWidget(tr("Rendu"), self)
-        d.setObjectName("dock_rendu")
-        d.setWidget(self.panneau_rendu)
-        d.setMinimumWidth(330)
-        self.addDockWidget(Qt.RightDockWidgetArea, d)
-        self.dock_rendu = d
+        self.panneau.ajouter_onglet("Peau & physique", self.panneau_rendu.panneau_couleurs, "Couleurs de peau",
+                                    "Couleurs de la peau et zones qui les utilisent")
+        self.panneau.ajouter_famille(self.panneau_rendu, "Apparence",
+                                     "Affichage, matériau, éclairage, image de référence, caméra et comparaison")
+        self.panneau.pageChangee.connect(self._sur_page)
 
         self.panneau_schemas = PanneauSchemas()
         self.panneau_schemas.reglageChoisi.connect(self._aller_au_reglage)
@@ -257,8 +273,6 @@ class FenetrePrincipale(QMainWindow):
         d.setWidget(self.panneau_schemas)
         d.setMinimumWidth(360)
         self.addDockWidget(Qt.RightDockWidgetArea, d)
-        self.tabifyDockWidget(self.dock_rendu, d)          # onglet à côté du rendu
-        d.raise_()
         self.dock_schemas = d
 
         w = QWidget()
@@ -299,8 +313,6 @@ class FenetrePrincipale(QMainWindow):
         self._action(m, "Ouvrir des paramètres…", self.ouvrir_dialogue, QKeySequence.Open)
         self.menu_prereglages = m.addMenu(tr("Préréglages"))
         self._remplir_prereglages()
-        self._action(m, "Ajouter aux favoris…", self.ajouter_favori, "Ctrl+D",
-                     "Enregistre le modèle actuel dans l'onglet Favoris")
         self._action(m, "Autre prénom au hasard", self.changer_prenom, "Ctrl+R",
                      "Donne au modèle un autre prénom, tiré dans donnees/prenoms.txt")
         m.addSeparator()
@@ -332,12 +344,19 @@ class FenetrePrincipale(QMainWindow):
         self._action(m, "Calculer la physique", self.calculer_physique, "F5")
         self._action(m, "Avant / après la physique", self.basculer_avant_apres, "F6")
 
+        self._action(m, "Préférences…", self.montrer_preferences, "Ctrl+,",
+                     "Thème, taille du texte, langue et autres préférences du programme")
+
         m = mb.addMenu(tr("&Vue"))
-        barre = QToolBar(tr("Vues"), self)
-        barre.setObjectName("barre_vues")
-        barre.setMovable(True)
-        barre.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        barre.addWidget(QLabel("  " + tr("Vue :") + " "))
+        colonne = ColonneSuperposee(self.vue3d)
+        p_fav = colonne.ajouter("")
+        self.act_etoile = QAction("★ " + tr("Favori"), self)
+        self.act_etoile.setToolTip(tr("Ajouter le modèle aux favoris (son nom est demandé s'il n'a pas "
+                                      "encore été choisi)"))
+        self.act_etoile.triggered.connect(lambda _=False: self.ajouter_favori_rapide())
+        self.bouton_etoile = p_fav.ajouter_action(self.act_etoile)
+        self.bouton_etoile.setObjectName("etoile")
+        p_vue = colonne.ajouter("Vue")
         plus = QMenu(tr("Autres vues"), self)
         for texte, court, nom, touche in [("Face", "Face", "face", "1"),
                                           ("Trois-quarts", "3/4", "trois_quarts", "2"),
@@ -352,9 +371,10 @@ class FenetrePrincipale(QMainWindow):
             a = self._action(m, texte, lambda _=False, n=nom: self.scene.vue(n), f"Ctrl+{touche}")
             a.setStatusTip(tr("Caméra : vue {vue} (Ctrl+{touche})", vue=tr(texte).lower(), touche=touche))
             if court:
-                b = barre.addAction(tr(court))
+                b = QAction(tr(court), self)
                 b.setToolTip(tr("Vue {vue} (Ctrl+{touche})", vue=tr(texte).lower(), touche=touche))
                 b.triggered.connect(a.trigger)
+                p_vue.ajouter_action(b)
             else:
                 plus.addAction(a)
         m.addSeparator()
@@ -363,54 +383,49 @@ class FenetrePrincipale(QMainWindow):
             a = self._action(m, texte, lambda _=False, n=nom: self._gros_plan(n), f"Ctrl+{touche}")
             a.setStatusTip(tr("Caméra : {vue} (Ctrl+{touche})", vue=tr(texte).lower(), touche=touche))
             plus.addAction(a)
-        bouton_plus = QToolButton()
-        bouton_plus.setText(tr("Plus ▾"))
-        bouton_plus.setToolTip(tr("Autres points de vue et gros plans"))
-        bouton_plus.setMenu(plus)
-        bouton_plus.setPopupMode(QToolButton.InstantPopup)
-        barre.addWidget(bouton_plus)
-        barre.addSeparator()
-        barre.addWidget(QLabel("  " + tr("Afficher :") + " "))
+        p_vue.ajouter_menu(tr("Plus ▾"), plus, tr("Autres points de vue et gros plans"))
+        p_aff = colonne.ajouter("Afficher")
         self.act_scrotum = QAction(tr("Scrotum"), self, checkable=True)
         self.act_scrotum.setToolTip(tr("Afficher ou masquer le scrotum (paramètre « Afficher le scrotum »)"))
         self.act_scrotum.setChecked(self.params.scrotum.present)
         self.act_scrotum.triggered.connect(self._basculer_scrotum)
-        barre.addAction(self.act_scrotum)
         self.act_mesure = QAction(tr("Règle"), self, checkable=True)
         self.act_mesure.setToolTip(tr("Règle posée sur le dos : longueur qu'on mesurerait (pubis → pointe)"))
         self.act_mesure.setChecked(self.scene.affichage.mesure)
         self.act_mesure.toggled.connect(self._basculer_regle)
-        barre.addAction(self.act_mesure)
         self.act_anatomie = QAction(tr("Anatomie"), self, checkable=True)
         self.act_anatomie.setToolTip(tr("Organes internes : corps caverneux, albuginée, spongieux, urètre, vaisseaux"))
         self.act_anatomie.setChecked(self.scene.affichage.anatomie)
         self.act_anatomie.toggled.connect(lambda oui: self._basculer_case("anatomie", oui))
-        barre.addAction(self.act_anatomie)
         self.act_coupe = QAction(tr("Coupe"), self, checkable=True)
         self.act_coupe.setToolTip(tr("Coupe sagittale : la vue « Côté » montre la face coupée"))
         self.act_coupe.setChecked(self.scene.affichage.coupe_sagittale)
         self.act_coupe.toggled.connect(lambda oui: self._basculer_case("coupe_sagittale", oui))
-        barre.addAction(self.act_coupe)
-        # objet de comparaison : menu rapide (le réglage complet est dans Rendu › Comparer)
+        menu_afficher = m.addMenu(tr("Afficher"))
+        for act in (self.act_scrotum, self.act_mesure, self.act_anatomie, self.act_coupe):
+            p_aff.ajouter_action(act)
+            menu_afficher.addAction(act)
+        # objet de comparaison : menu rapide (le réglage complet est dans Apparence › Comparer)
         menu_objet = QMenu(self)
         combo = self.panneau_rendu.w_aff["objet"]
         for i in range(combo.count()):
             act = menu_objet.addAction(combo.itemText(i))
             act.triggered.connect(lambda _=False, k=i: (combo.setCurrentIndex(k), self._montrer_comparaison()))
-        self.bouton_objet = QToolButton()
-        self.bouton_objet.setText(tr("Objet ▾"))
-        self.bouton_objet.setToolTip(tr("Poser un objet familier à côté du modèle pour juger sa taille"))
-        self.bouton_objet.setMenu(menu_objet)
-        self.bouton_objet.setPopupMode(QToolButton.InstantPopup)
-        barre.addWidget(self.bouton_objet)
-        self.addToolBar(Qt.TopToolBarArea, barre)
-        self.barre_vues = barre
+        self.bouton_objet = p_aff.ajouter_menu(tr("Objet ▾"), menu_objet,
+                                               tr("Poser un objet familier à côté du modèle pour juger sa taille"))
+        self.superpositions = colonne
         self.panneau_rendu.w_aff["mesure"].toggled.connect(self.act_mesure.setChecked)
         m.addSeparator()
-        for dock in (self.dock_parametres, self.dock_favoris, self.dock_reglages, self.dock_rendu, self.dock_schemas,
-                     self.dock_mesures):
+        for dock in (self.dock_parametres, self.dock_schemas, self.dock_mesures):
             m.addAction(dock.toggleViewAction())
-        m.addAction(barre.toggleViewAction())
+        self.act_superpositions = QAction(tr("Boutons sur la vue"), self, checkable=True)
+        self.act_superpositions.setChecked(True)
+        self.act_superpositions.toggled.connect(self._montrer_superpositions)
+        m.addAction(self.act_superpositions)
+
+        self.menu_favoris = mb.addMenu(tr("F&avoris"))
+        self.menu_favoris.aboutToShow.connect(self._remplir_menu_favoris)
+        self._remplir_menu_favoris()
 
         m = mb.addMenu(tr("&Aide"))
         self._action(m, "À propos", self.a_propos)
@@ -432,14 +447,47 @@ class FenetrePrincipale(QMainWindow):
         self.panneau_schemas.toile.update()
 
     def retablir_disposition(self):
-        self.restoreState(self._etat_initial)
-        for dock in (self.dock_parametres, self.dock_favoris, self.dock_reglages, self.dock_rendu,
-                     self.dock_schemas, self.dock_mesures):
+        self.restoreState(self._etat_initial, VERSION_DISPOSITION)
+        for dock in (self.dock_parametres, self.dock_schemas, self.dock_mesures):
             dock.setFloating(False)
             dock.show()
-        self.barre_vues.show()
+        self.act_superpositions.setChecked(True)
         self.dock_parametres.raise_()
         self.dock_schemas.raise_()
+
+    def _montrer_superpositions(self, oui):
+        self.commandes_rotation.setVisible(oui)
+        self.superpositions.setVisible(oui)
+
+    def montrer_preferences(self):
+        _montrer(self.dialogue_preferences)
+
+    def montrer_favoris(self):
+        self.panneau_favoris.actualiser()
+        _montrer(self.dialogue_favoris)
+
+    def _remplir_menu_favoris(self):
+        """Menu Favoris : ajouter, gérer, puis les favoris eux-mêmes (un clic les charge)."""
+        m = self.menu_favoris
+        m.clear()
+        self._action(m, "Ajouter aux favoris…", self.ajouter_favori, "Ctrl+D",
+                     "Enregistre le modèle actuel dans les favoris")
+        self._action(m, "Gérer les favoris…", self.montrer_favoris, "Ctrl+Shift+D",
+                     "Vignettes, recherche, renommer, mettre à jour ou supprimer les favoris")
+        favoris = self.panneau_favoris.favoris()
+        if favoris:
+            m.addSeparator()
+        for fav in favoris[:MAX_FAVORIS_MENU]:
+            a = m.addAction(fav.nom)               # nom choisi par l'utilisateur : non traduit
+            a.triggered.connect(lambda _=False, x=fav: self.charger_favori(x))
+        if len(favoris) > MAX_FAVORIS_MENU:
+            a = m.addAction(tr("Tous les favoris ({n})…", n=len(favoris)))
+            a.triggered.connect(self.montrer_favoris)
+
+    def _sur_page(self, page):
+        """Hors de l'onglet Couleurs de peau, plus de fausses couleurs ni de zone surlignée."""
+        if page is not self.panneau_rendu.panneau_couleurs:
+            self.panneau_rendu.quitter_couleurs()
 
     def redemarrer(self):
         """Relance le programme (nouvelle langue, nouvelle échelle) sur le même fichier."""
@@ -452,9 +500,10 @@ class FenetrePrincipale(QMainWindow):
         return True
 
     def _montrer_comparaison(self):
-        """Onglet Rendu › Comparer au premier plan (rapports avec l'objet choisi)."""
-        self.dock_rendu.show()
-        self.dock_rendu.raise_()
+        """Onglet Apparence › Comparer au premier plan (rapports avec l'objet choisi)."""
+        self.dock_parametres.show()
+        self.dock_parametres.raise_()
+        self.panneau.montrer_page(self.panneau_rendu)
         self.panneau_rendu.setCurrentIndex(self.panneau_rendu.count() - 1)
 
     def _gros_plan(self, nom):
@@ -859,15 +908,24 @@ class FenetrePrincipale(QMainWindow):
         """Nom du modèle : celui du fichier ou du favori, sinon un prénom tiré au hasard."""
         if not self._nom:
             self._nom = FV.nom_aleatoire(getattr(self, "dossier_favoris", None) or Path("."))
+            self._nom_au_hasard = True
         return self._nom
 
     @nom.setter
     def nom(self, valeur):
         self._nom = valeur
+        self._nom_au_hasard = False
+
+    @property
+    def nom_au_hasard(self) -> bool:
+        """Vrai tant que le modèle porte le prénom tiré au hasard à sa création (ou par Ctrl+R)."""
+        self.nom                                # tire le prénom s'il n'existe pas encore
+        return getattr(self, "_nom_au_hasard", True)
 
     def changer_prenom(self):
         """Nouveau prénom tiré au hasard (modèle pas encore enregistré dans un fichier)."""
         self.nom = FV.nom_aleatoire(self.dossier_favoris, sauf=self.nom)
+        self._nom_au_hasard = True
         self._titre()
         self.statusBar().showMessage(tr("Nom du modèle : {nom}", nom=self.nom), 4000)
 
@@ -964,10 +1022,13 @@ class FenetrePrincipale(QMainWindow):
             self.nom = nom
             self._titre()
         self.panneau_favoris.actualiser(fav.chemin)
-        self.dock_favoris.show()
-        self.dock_favoris.raise_()
         self.statusBar().showMessage(tr("Ajouté aux favoris : {nom}", nom=nom), 4000)
         return fav
+
+    def ajouter_favori_rapide(self):
+        """Bouton ★ : ajoute le modèle sous son nom ; le demande s'il porte encore son prénom
+        tiré au hasard."""
+        return self.ajouter_favori() if self.nom_au_hasard else self.ajouter_favori(self.nom)
 
     def charger_favori(self, fav):
         try:
@@ -1107,7 +1168,7 @@ class FenetrePrincipale(QMainWindow):
             e.ignore()
             return
         self.reglages.setValue("geometrie", self.saveGeometry())
-        self.reglages.setValue("etat_fenetre", self.saveState())
+        self.reglages.setValue("etat_fenetre", self.saveState(VERSION_DISPOSITION))
         self.reglages.setValue("dossier", self.dossier)
         self._minuteur.stop()
         self._minuteur_mesures.stop()

@@ -1,4 +1,7 @@
-"""Rangement des réglages dans l'interface : onglets, puis sections repliables.
+"""Rangement des réglages dans l'interface : familles, onglets, puis sections repliables.
+
+Deux familles d'onglets (FAMILLES) : la forme du corps, puis la peau et sa physique. La
+troisième famille de la colonne de gauche, « Apparence », est le panneau de rendu.
 
 Les groupes de `parametres.py` restent ceux des fichiers JSON (compatibilité) ; ici on
 les présente par partie du corps, en découpant les groupes trop longs (gland, scrotum,
@@ -10,6 +13,16 @@ from .. import parametres as P
 
 # (titre de l'onglet, infobulle, [(titre de la section, ouverte par défaut, [(groupe, clé), ...])])
 ONGLETS = [
+    ("Posture", "Érection, élévation, courbures et torsion (planche G)", [
+        ("Érection", True, [
+            ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
+            ("erection", "rapport_gland"), ("erection", "tonus")]),
+        ("Orientation", True, [
+            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
+        ("Courbure latérale et torsion", True, [
+            ("posture", "courbure_laterale"), ("posture", "position_courbure_laterale"),
+            ("posture", "etendue_courbure_laterale"), ("posture", "torsion")]),
+    ]),
     ("Tige", "Longueurs, épaisseurs, largeurs et coupe de la tige (planches A, B et C)", [
         ("A · Axe longitudinal et flexions", True, [
             ("axe", "longueur_proximale"), ("axe", "longueur_intermediaire"), ("axe", "longueur_precoronale"),
@@ -38,44 +51,6 @@ ONGLETS = [
             ("gland", "meat_longueur"), ("gland", "meat_largeur"), ("gland", "meat_profondeur"),
             ("gland", "meat_decalage")]),
     ]),
-    ("Peau", "Prépuce et veines superficielles (planche F)", [
-        ("Prépuce", True, [
-            ("prepuce", "present"), ("prepuce", "ouverture"),
-            ("prepuce", "couverture"),
-            ("prepuce", "manipulation"), ("prepuce", "epaisseur"),
-            ("prepuce", "debord"), ("prepuce", "forme_bout"), ("prepuce", "orifice")]),
-        ("Prépuce rétracté", True, [
-            ("prepuce", "pli"), ("prepuce", "recul"), ("prepuce", "pans_frein"), ("prepuce", "relief_bord")]),
-        ("Veines superficielles", False, [
-            ("details", "veines"), ("details", "veines_dorsale_double"), ("details", "veines_laterales"),
-            ("details", "veines_ramification"), ("details", "veines_etalement"), ("details", "veines_calibre"),
-            ("details", "veines_saillie"), ("details", "veines_profondeur"), ("details", "veines_sinuosite"),
-            ("details", "veines_graine")]),
-        ("Ancien mode « peau continue »", False, [
-            ("prepuce", "peau_continue"), ("prepuce", "longueur_peau")]),
-    ]),
-    ("Physique", "Cœur physique, posture du corps et tissus du sac", [
-        ("Cœur physique", True, [
-            ("scrotum", "coeur"), ("scrotum", "qualite")]),
-        ("Posture du corps", True, [
-            ("posture", "gravite_inclinaison"), ("posture", "gravite_roulis")]),
-        ("Tissus du sac", True, [
-            ("scrotum", "contraction"), ("scrotum", "plenitude"), ("scrotum", "sillon"),
-            ("scrotum", "epaisseur_tissu"), ("scrotum", "relachement"), ("scrotum", "attache_verge")]),
-        ("Ancien modèle", False, [
-            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("erection", "couplage"),
-            ("prepuce", "physique"), ("erection", "souplesse_peau"), ("erection", "plis_peau")]),
-    ]),
-    ("Posture", "Érection, élévation, courbures et torsion (planche G)", [
-        ("Érection", True, [
-            ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
-            ("erection", "rapport_gland"), ("erection", "tonus")]),
-        ("Orientation", True, [
-            ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
-        ("Courbure latérale et torsion", True, [
-            ("posture", "courbure_laterale"), ("posture", "position_courbure_laterale"),
-            ("posture", "etendue_courbure_laterale"), ("posture", "torsion")]),
-    ]),
     ("Scrotum", "Sac, testicules et socle pubien (planches H et I)", [
         ("Sac", True, [
             ("scrotum", "present"), ("scrotum", "largeur"), ("scrotum", "hauteur"), ("scrotum", "profondeur"),
@@ -102,6 +77,43 @@ ONGLETS = [
             ("maillage", "resolution_angulaire"), ("maillage", "resolution_axiale"),
             ("maillage", "resolution_scrotum")]),
     ]),
+    ("Prépuce", "Prépuce couvrant et rétracté (planche F)", [
+        ("Prépuce", True, [
+            ("prepuce", "present"), ("prepuce", "ouverture"),
+            ("prepuce", "couverture"),
+            ("prepuce", "manipulation"), ("prepuce", "epaisseur"),
+            ("prepuce", "debord"), ("prepuce", "forme_bout"), ("prepuce", "orifice")]),
+        ("Prépuce rétracté", True, [
+            ("prepuce", "pli"), ("prepuce", "recul"), ("prepuce", "pans_frein"), ("prepuce", "relief_bord")]),
+    ]),
+    ("Veines", "Veines superficielles de la verge", [
+        ("Veines superficielles", True, [
+            ("details", "veines"), ("details", "veines_dorsale_double"), ("details", "veines_laterales"),
+            ("details", "veines_ramification"), ("details", "veines_etalement"), ("details", "veines_calibre"),
+            ("details", "veines_saillie"), ("details", "veines_profondeur"), ("details", "veines_sinuosite"),
+            ("details", "veines_graine")]),
+    ]),
+    ("Physique", "Cœur physique, posture du corps et tissus du sac", [
+        ("Cœur physique", True, [
+            ("scrotum", "coeur"), ("scrotum", "qualite")]),
+        ("Posture du corps", True, [
+            ("posture", "gravite_inclinaison"), ("posture", "gravite_roulis")]),
+        ("Tissus du sac", True, [
+            ("scrotum", "contraction"), ("scrotum", "plenitude"), ("scrotum", "sillon"),
+            ("scrotum", "epaisseur_tissu"), ("scrotum", "relachement"), ("scrotum", "attache_verge")]),
+        ("Ancien modèle", False, [
+            ("scrotum", "physique"), ("scrotum", "peau_unique"), ("erection", "couplage"),
+            ("prepuce", "physique"), ("erection", "souplesse_peau"), ("erection", "plis_peau"),
+            ("prepuce", "peau_continue"), ("prepuce", "longueur_peau")]),
+    ]),
+]
+
+# Familles d'onglets de la colonne de gauche : (titre, infobulle, titres des onglets de ONGLETS).
+FAMILLES = [
+    ("Forme", "Forme du corps : posture, tige, gland, scrotum et anatomie interne",
+     ["Posture", "Tige", "Gland", "Scrotum", "Interne"]),
+    ("Peau & physique", "Prépuce, veines, peau simulée par le cœur physique et couleurs de peau",
+     ["Prépuce", "Veines", "Physique"]),
 ]
 
 
@@ -121,6 +133,8 @@ def verifier():
 
 # Réglages sans effet quand le cœur physique est actif (grisés dans le panneau).
 SANS_EFFET_AVEC_COEUR = [("scrotum", "rides"), ("erection", "couplage"),
+                         # ancien raccord verge-scrotum : le cœur fait déjà une peau unique
+                         ("prepuce", "peau_continue"), ("prepuce", "longueur_peau"),
                          # prépuce : formes du modèle géométrique (la peau simulée les remplace)
                          ("prepuce", "forme_bout"), ("prepuce", "orifice"), ("prepuce", "pli"),
                          ("prepuce", "recul"), ("prepuce", "pans_frein"), ("prepuce", "relief_bord")]

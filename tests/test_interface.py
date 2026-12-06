@@ -179,14 +179,22 @@ def test_endurance_memoire(fenetre):
 
 
 def test_barre_des_vues(fenetre):
-    """Boutons de vue, bascule du scrotum (annulable) et règle de mesure."""
+    """Panneaux Vue et Afficher posés sur la vue 3D (bord droit) : boutons de vue, bascule du
+    scrotum (annulable) et règle de mesure."""
     f, app, _ = fenetre
-    textes = [a.text() for a in f.barre_vues.actions()]
-    for t in ("Face", "3/4", "Côté", "Dessus", "Dessous", "Scrotum", "Règle"):
+    _, vue, afficher = f.superpositions.panneaux   # ★, Vue, Afficher
+    assert (vue.titre.text(), afficher.titre.text()) == (tr("Vue"), tr("Afficher"))
+    boutons = vue.boutons + afficher.boutons
+    textes = [b.text() for b in boutons]
+    for t in ("Face", "3/4", "Côté", "Dessus", "Dessous", "Scrotum", "Règle", "Anatomie", "Coupe"):
         assert tr(t) in textes
+    # collés au bord droit de la vue, au-dessus d'elle
+    assert f.superpositions.geometry().right() <= f.vue3d.width()
+    assert f.superpositions.x() > f.vue3d.width() // 2
     cam = f.scene.pl.camera
-    for a in f.barre_vues.actions():
-        if a.text() in (tr("Côté"), tr("Dessus")):
+    for b in vue.boutons:
+        if b.text() in (tr("Côté"), tr("Dessus")):
+            a = b.defaultAction()
             a.trigger()
             app.processEvents()
             d = np.subtract(cam.position, cam.focal_point)
@@ -201,6 +209,8 @@ def test_barre_des_vues(fenetre):
     f.pile.undo()
     attendre(app, f)
     assert f.params.scrotum.present == present and f.act_scrotum.isChecked() == present
+    bouton = next(b for b in afficher.boutons if b.text() == tr("Scrotum"))
+    assert bouton.isChecked() == present          # le bouton suit l'action
     f.act_mesure.trigger()
     app.processEvents()
     assert f.scene.affichage.mesure and f.panneau_rendu.w_aff["mesure"].isChecked()
@@ -224,6 +234,22 @@ def test_favoris(fenetre):
     pf = f.panneau_favoris
     assert [x.nom for x in pf.favoris()] == ["Essai favori"]
     assert pf.selection().chemin == fav.chemin
+    # bouton ★ : nom déjà choisi (fichier ou favori) → ajouté sous ce nom, sans question
+    assert not f.nom_au_hasard and f.bouton_etoile.isVisible()
+    fav2 = f.ajouter_favori_rapide()
+    assert fav2 is not None and fav2.nom == f.nom
+    pf.supprimer(fav2)
+    nom, chemin = f.nom, f.chemin
+    f.changer_prenom()                            # prénom au hasard → le nom serait demandé
+    assert f.nom_au_hasard
+    f.nom, f.chemin = nom, chemin
+    # menu Favoris : le favori y figure, un clic le charge
+    f._remplir_menu_favoris()
+    noms = [x.text() for x in f.menu_favoris.actions()]
+    assert tr("Ajouter aux favoris…") in noms and tr("Gérer les favoris…") in noms and "Essai favori" in noms
+    f.montrer_favoris()
+    assert f.dialogue_favoris.isVisible()
+    f.dialogue_favoris.close()
     f.appliquer_reglage("axe", "longueur_proximale", 3.0)
     f.scene.appliquer_materiau(peau="#123456")
     attendre(app, f)
@@ -244,6 +270,60 @@ def test_favoris(fenetre):
     assert FV.charger(fav)[0].axe.longueur_proximale == 3.0
     pf.supprimer(fav)
     assert pf.favoris() == [] and not fav.chemin.exists()
+
+
+def test_disposition(fenetre):
+    """Colonne de gauche : familles Forme, Peau & physique et Apparence ; à droite, seulement
+    Schémas et Mesures ; Favoris et Réglages ne sont plus des panneaux."""
+    from PySide6.QtWidgets import QDockWidget
+    f, app, _ = fenetre
+    fam = f.panneau.familles
+    assert [fam.tabText(i).replace("&&", "&") for i in range(fam.count())] == [
+        tr("Forme"), tr("Peau & physique"), tr("Apparence")]
+    assert fam.widget(2) is f.panneau_rendu
+    fam.setCurrentIndex(0)
+    assert f.panneau.onglets.tabText(0) == tr("Posture")      # érection : premier onglet
+    assert f.panneau.sections["Érection"].isVisibleTo(f.panneau.onglets.widget(0))
+    fam.setCurrentIndex(1)
+    textes = [f.panneau.onglets.tabText(i) for i in range(f.panneau.onglets.count())]
+    assert textes == [tr("Prépuce"), tr("Veines"), tr("Physique"), tr("Couleurs de peau")]
+    assert f.panneau_rendu.indexOf(f.panneau_rendu.panneau_couleurs) < 0
+    fam.setCurrentIndex(2)
+    assert f.panneau.filtre.isHidden()            # recherche : réglages du modèle seulement
+    fam.setCurrentIndex(0)
+    assert not f.panneau.filtre.isHidden()
+    docks = {d.objectName() for d in f.findChildren(QDockWidget)}
+    assert docks == {"dock_parametres", "dock_schemas", "dock_mesures"}
+    # la recherche passe d'une famille à l'autre
+    f.panneau.filtre.setText("orifice")
+    assert fam.currentIndex() == 1 and f.panneau.onglets.tabText(f.panneau.onglets.currentIndex()).startswith(
+        tr("Prépuce"))
+    f.panneau.filtre.setText("")
+    # montrer un réglage ouvre la bonne famille
+    f.panneau.montrer("details", "veines")
+    assert fam.currentIndex() == 1 and f.panneau.onglets.tabText(f.panneau.onglets.currentIndex()) == tr("Veines")
+    # Apparence › Comparer depuis le menu Objet
+    f._montrer_comparaison()
+    assert fam.currentWidget() is f.panneau_rendu
+    fam.setCurrentIndex(0)
+
+
+def test_peau_continue_grisee_avec_le_coeur(fenetre):
+    """Ancien mode « peau continue » : rangé dans Physique › Ancien modèle, grisé avec le cœur."""
+    from modeleur.interface.organisation import ONGLETS
+    f, app, _ = fenetre
+    phys = next(secs for t, _, secs in ONGLETS if t == "Physique")
+    ancien = next(cles for t, _, cles in phys if t == "Ancien modèle")
+    assert ("prepuce", "peau_continue") in ancien and ("prepuce", "longueur_peau") in ancien
+    coeur = f.params.scrotum.coeur
+    f.params.scrotum.coeur = True
+    f._maj_sans_effet()
+    assert not f.panneau.widgets[("prepuce", "peau_continue")].isEnabled()
+    f.params.scrotum.coeur = False
+    f._maj_sans_effet()
+    assert f.panneau.widgets[("prepuce", "peau_continue")].isEnabled()
+    f.params.scrotum.coeur = coeur
+    f._maj_sans_effet()
 
 
 def test_nom_du_modele(fenetre):
@@ -310,12 +390,14 @@ def test_vues_gros_plans_et_sections(fenetre):
 
 
 def test_onglet_reglages(fenetre):
-    """Onglet Réglages : thème et taille du texte en direct, langue au redémarrage, cases
-    reliées au menu Édition et aux schémas, disposition des panneaux rétablie."""
+    """Fenêtre Préférences (menu Édition) : thème et taille du texte en direct, langue au
+    redémarrage, cases reliées au menu Édition et aux schémas, disposition des panneaux rétablie."""
     from PySide6.QtCore import QSettings
     f, app, d = fenetre
     r = f.panneau_reglages
-    assert f.dock_reglages.windowTitle() == tr("Réglages")
+    f.montrer_preferences()
+    assert f.dialogue_preferences.isVisible() and f.dialogue_preferences.windowTitle() == tr("Préférences")
+    f.dialogue_preferences.close()
     # thème clair et texte plus grand : appliqués tout de suite, enregistrés
     r.theme.setCurrentIndex(r.theme.findData("clair"))
     r.taille.setValue(13)
@@ -518,7 +600,8 @@ def test_onglet_couleurs(fenetre):
     pr = f.panneau_rendu
     pc = pr.panneau_couleurs
     s = f.scene
-    pr.setCurrentWidget(pc)
+    f.panneau.montrer_page(pc)                    # Peau & physique › Couleurs de peau
+    assert f.panneau.page_courante() is pc
     nb = Z.nombre_emplacements(s.materiau)
     pc.ajouter_emplacement()
     assert Z.nombre_emplacements(s.materiau) == nb + 1 and nb + 1 in pc.w_emp
@@ -537,7 +620,7 @@ def test_onglet_couleurs(fenetre):
     assert s.zone_survolee == "gland"
     QApplication.sendEvent(pc.w_zone["gland"][0], QEvent(QEvent.Leave))
     assert s.zone_survolee is None
-    pr.setCurrentIndex(0)                         # autre onglet : retour aux vraies couleurs
+    f.panneau.onglets.setCurrentIndex(0)          # autre onglet : retour aux vraies couleurs
     assert not s.zones_visibles and not pc.case_zones.isChecked()
     # enregistré avec la scène
     etat = s.exporter_etat()

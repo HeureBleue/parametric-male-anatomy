@@ -46,16 +46,19 @@ class PanneauRendu(QTabWidget):
 
     def __init__(self, scene, parent=None):
         super().__init__(parent)
+        self.setObjectName("onglets_reglages")       # onglets en pastilles, comme les réglages
+        self.setDocumentMode(True)
+        self.setUsesScrollButtons(True)
         self.scene = scene
         self.dossier_images = str(Path.home())
         self.addTab(self._onglet_affichage(), tr("Affichage"))
         self.addTab(self._onglet_materiau(), tr("Matériau"))
+        # couleurs de peau : construites ici (même matériau), affichées par la fenêtre dans
+        # « Peau & physique »
         from .panneau_couleurs import PanneauCouleurs
         self.panneau_couleurs = PanneauCouleurs(scene)
         self.panneau_couleurs.reglageScene.connect(self.reglageScene)
         self.panneau_couleurs.couleursBaseChangees.connect(self.synchroniser)
-        self.addTab(self.panneau_couleurs, tr("Couleurs"))
-        self.currentChanged.connect(self._sur_onglet)
         self.addTab(self._onglet_eclairage(), tr("Éclairage"))
         self.addTab(self._onglet_reference(), tr("Référence"))
         self.addTab(self._onglet_camera(), tr("Caméra"))
@@ -192,9 +195,9 @@ class PanneauRendu(QTabWidget):
         elif {"peau", "gland", "scrotum", "teinte_gland"} & set(changes):
             self.panneau_couleurs.synchroniser()
 
-    def _sur_onglet(self, _i):
-        """Hors de l'onglet Couleurs, plus de fausses couleurs ni de zone surlignée."""
-        if self.currentWidget() is not self.panneau_couleurs and                 (self.scene.zones_visibles or self.scene.zone_survolee):
+    def quitter_couleurs(self):
+        """Hors de l'onglet Couleurs de peau, plus de fausses couleurs ni de zone surlignée."""
+        if self.scene.zones_visibles or self.scene.zone_survolee:
             self.scene.montrer_zones(visibles=False, survol=None)
             self.panneau_couleurs.case_zones.definir(False)
 
