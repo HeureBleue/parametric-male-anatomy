@@ -252,6 +252,10 @@ def _centre(a: float, C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), s0
     return C[k] * (1.0 - f) + C[k + 1] * f + t * (a - wp.clamp(a, s0, s0 + ds * float(nk - 1)))
 
 
+FEUILLETS_PAS = wp.constant(0.01)    # cm : poussée au plus, par pas, du feuillet externe
+FEUILLETS_MAX = wp.constant(0.5)     # cm
+
+
 @wp.kernel
 def _feuillets(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), abs_: wp.array(dtype=float),
                C: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), s0: float, ds: float,
@@ -273,31 +277,38 @@ def _feuillets(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), abs_: wp.ar
     fin_ext = f - exclus
     if debut_int >= nt - 1 or fin_ext <= 0:
         return
-    q = nt - 1
+    # pour chaque particule externe, tous les segments du feuillet interne qui couvrent son
+    # abscisse (le feuillet froncé n'est pas monotone) : elle reste au-dessus du plus haut
     for i in range(fin_ext):
         p = i * nphi + j
         if w[p] == 0.0:
             continue
         a = abs_[p]
-        while q - 1 >= debut_int and abs_[(q - 1) * nphi + j] < a:
-            q = q - 1
-        if q - 1 < debut_int:
+        h = float(-1.0)
+        for q in range(debut_int, nt - 1):
+            p0 = q * nphi + j
+            p1 = (q + 1) * nphi + j
+            a0 = abs_[p0]
+            a1 = abs_[p1]
+            lo = wp.min(a0, a1)
+            hi = wp.max(a0, a1)
+            if a < lo or a > hi:
+                continue
+            u = (a - a0) / wp.max(a1 - a0, 1.0e-9)
+            if hi - lo < 1.0e-9:
+                u = 0.5
+            r0 = wp.length(x[p0] - _centre(a0, C, T, s0, ds))
+            r1 = wp.length(x[p1] - _centre(a1, C, T, s0, ds))
+            h = wp.max(h, (1.0 - u) * r0 + u * r1 + ecart)
+        if h < 0.0:
             continue
-        p0 = q * nphi + j
-        p1 = (q - 1) * nphi + j
-        a0 = abs_[p0]
-        a1 = abs_[p1]
-        if a < a0 or a > a1:
-            continue
-        u = (a - a0) / wp.max(a1 - a0, 1.0e-9)
-        r0 = wp.length(x[p0] - _centre(a0, C, T, s0, ds))
-        r1 = wp.length(x[p1] - _centre(a1, C, T, s0, ds))
-        h = (1.0 - u) * r0 + u * r1 + ecart
         c = _centre(a, C, T, s0, ds)
         d = x[p] - c
         r = wp.length(d)
-        if r < h and r > 1.0e-9:
-            x[p] = c + d * ((r + part * (h - r)) / r)
+        # au plus FEUILLETS_PAS par pas ; au-delà de FEUILLETS_MAX d'écart, les feuillets sont
+        # trop mêlés pour être démêlés ici (le contact de la peau avec elle-même s'en charge)
+        if r < h and r > 1.0e-9 and h - r < FEUILLETS_MAX:
+            x[p] = c + d * ((r + wp.min(part * (h - r), FEUILLETS_PAS)) / r)
 
 
 @wp.kernel
