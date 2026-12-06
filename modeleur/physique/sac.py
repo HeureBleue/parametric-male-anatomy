@@ -295,7 +295,8 @@ def _partie(X0, G, i_pole, dist, K, N, sc, piece, rv):
         a = np.concatenate([a, i_r])
         b = np.concatenate([b, np.full(len(i_r), i_rac)])
         l0 = np.concatenate([l0, d_r * (1.0 - 0.07 * sc.sillon)])
-        k_t = np.concatenate([k_t, np.full(len(i_r), 0.5 * Eh)])
+        # la cloison s'installe progressivement sous la couture (un départ net y creuse la peau)
+        k_t = np.concatenate([k_t, 0.5 * Eh * F.rampe(dist[i_r], 1.5, 3.0)])
         k_c = np.concatenate([k_c, np.zeros(len(i_r))])
     else:
         i_rac = None

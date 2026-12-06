@@ -125,7 +125,10 @@ def resoudre(X, inv_m, cible, k_colle, aretes, repos, raideur, typ, Q, h, axe, o
             w_sac = sac.w.copy()
             w_sac[bord] = np.where(w_sac[bord] == 0.0, w_bord, w_sac[bord])
             autres[0] = replace(sac, w=w_sac)
-            k_l = np.full(len(bord), RAIDEUR_LIEN * float(np.median(raideur)))
+            # plusieurs points du bord du sac vont souvent au même point du manchon : la raideur est
+            # partagée entre eux (sinon ce point est tiré par une touffe de liens et la peau pince)
+            nb = np.bincount(j_, minlength=n)[j_]
+            k_l = RAIDEUR_LIEN * float(np.median(raideur)) / nb
             ressorts = [np.concatenate([ressorts[0], j_]), np.concatenate([ressorts[1], o_sac + bord]),
                         np.concatenate([ressorts[2], d_[ok]]), np.concatenate([ressorts[3], k_l]),
                         np.concatenate([ressorts[4], k_l])]
