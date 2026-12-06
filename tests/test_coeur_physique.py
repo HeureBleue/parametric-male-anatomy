@@ -57,17 +57,25 @@ def test_tige_tombe_sur_le_cote():
 
 def test_peau_unique_verge_et_sac():
     """Avec le cœur, le prépuce est simulé avec le sac, dans la même résolution : le manchon est
-    là, accroché au bord du sac, et le sac garde son volume."""
+    là, accroché au bord du sac, et le sac garde son volume. La peau est lâche à la couture et
+    tendue sur la verge (dégradé de tension)."""
     from modeleur.geometrie import peau_unique, scrotum
     from modeleur.geometrie.verge import PREPUCE
     from modeleur.physique import manchon
 
-    vus = []
+    vus, etire = [], []
     origine = manchon.resoudre
 
     def espion(*a, **k):
         r = origine(*a, **k)
         vus.append(k.get("conjoint"))
+        aretes, typ, Q, nphi = a[4], a[7], a[8], k["grille"][1]
+        m = typ == 0                                          # autour
+        Xw = manchon.vers_monde(a[10], r[0])
+        e = (np.linalg.norm(Xw[aretes[m, 0]] - Xw[aretes[m, 1]], axis=1)
+             / np.linalg.norm(Q[aretes[m, 0]] - Q[aretes[m, 1]], axis=1))
+        rang = aretes[m, 0] // nphi
+        etire.append((e[(rang >= 2) & (rang < 8)].mean(), e[(rang >= 35) & (rang < 45)].mean()))
         return r
 
     p = Parametres()
@@ -86,3 +94,5 @@ def test_peau_unique_verge_et_sac():
     r = piece.infos["coeur"]
     assert abs(r["volume"] - r["volume_cible"]) < 0.05 * r["volume_cible"]
     assert np.isfinite(piece.points).all()
+    base, tige = etire[-1]
+    assert base < tige - 0.08

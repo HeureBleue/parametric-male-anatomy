@@ -62,6 +62,8 @@ RESERVE_TIGE = 0.2            # part du raccourcissement de la tige dont la peau
 DEPASSE_COUTURE = 0.25        # cm : le manchon part ce peu au-dessus de la couture du sac
 RACCORD_COUTURE = 0.6         # rad : raccord du début du manchon de part et d'autre de la couture
 LIBRE_AVANT_SILLON = 0.5      # cm de peau externe libre avant l'attache du feuillet interne
+GRADIENT_BASE = 2.5           # cm (peau au repos) : avec le cœur physique, la prétension monte de 0 à la
+                              # base (prolongement du sac, lâche) à PRETENSION au-delà (verge tendue)
 
 
 # --------------------------------------------------------------------------- corps
@@ -380,7 +382,15 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     # repos : sans la prétension d'érection, et resserré vers l'orifice (des deux côtés)
     pres = np.abs(Smat - P[None, :])
     serre = F.transition(np.clip(1.0 - pres / 0.8, 0.0, 1.0))
-    R0 = (R_ref / (1.0 + PRETENSION)) * (1.0 - serre) + (pr.ouverture + 0.5 * h) * serre
+    # prétension par rangée : pleine partout, sauf avec le cœur physique où le manchon prolonge la
+    # peau du sac (une seule peau) : nulle à la couture, elle monte le long de la tige
+    pre = np.full_like(Smat, PRETENSION)
+    if conjoint is not None:
+        pre = PRETENSION * F.transition(np.clip(Smat / GRADIENT_BASE, 0.0, 1.0))
+    Zmat = np.vstack([np.zeros((1, nphi)),
+                      np.cumsum(np.diff(Smat, axis=0) / (1.0 + 0.5 * (pre[1:] + pre[:-1])), axis=0)])
+    dz = np.gradient(Zmat, axis=0)                                  # pas de repos de chaque rangée
+    R0 = (R_ref / (1.0 + pre)) * (1.0 - serre) + (pr.ouverture + 0.5 * h) * serre
     R0 = np.maximum(R0, 0.05)
     ds = total / (nt - 1) / (1.0 + PRETENSION)
     muq = F.transition(np.clip((Smat - P[None, :] + 0.25) / 0.5, 0.0, 1.0)).mean(axis=1)
@@ -441,17 +451,17 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     cible = X0.copy()
 
     colle = (Smat <= G[None, :]).ravel()
-    aire = (2 * np.pi * np.maximum(R0, 0.1) / nphi) * ds[None, :]
+    aire = (2 * np.pi * np.maximum(R0, 0.1) / nphi) * dz
     inv_m = (1.0 / (DENSITE * h * aire)).ravel()
     inv_m[: 2 * nphi] = 0.0                               # base fixe
     inv_m[-2 * nphi:] = 0.0                               # attache au sillon
     k_colle = np.where(colle, ADHERENCE, 0.0)
 
     aretes, typ = _aretes(nt, nphi)
-    Q = np.stack([R0 * np.cos(PHI), R0 * np.sin(PHI), Smat / (1.0 + PRETENSION)], axis=-1).reshape(-1, 3)
+    Q = np.stack([R0 * np.cos(PHI), R0 * np.sin(PHI), Zmat], axis=-1).reshape(-1, 3)
     repos = np.linalg.norm(Q[aretes[:, 0]] - Q[aretes[:, 1]], axis=1)
     larg = 2 * np.pi * np.maximum(R0.ravel()[aretes[:, 0]], 0.1) / nphi
-    long_ = ds[aretes[:, 0] % nphi]
+    long_ = dz.ravel()[aretes[:, 0]]
     lg = np.where(typ == 0, long_ / repos, np.where(typ == 1, larg / repos, 1.0))
     raideur = MODULE_PIED * h * np.clip(lg, 0.1, 10.0)
 
@@ -483,7 +493,7 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     # épaisseur : volume conservé (amincie quand la peau s'étire)
     lc = np.linalg.norm(np.roll(X, -1, axis=1) - X, axis=-1) / (2.0 * R0 * np.sin(np.pi / nphi))
     ll = np.linalg.norm(np.diff(X, axis=0), axis=-1)
-    ll = np.vstack([ll, ll[-1:]]) / ds[None, :]
+    ll = np.vstack([ll, ll[-1:]]) / dz
     ep = h / np.clip(lc * ll, 0.5, 3.0)
     ep *= F.transition(np.clip(Smat / FONDU_BASE, 0.0, 1.0))
     return X, ep, muq, phi
