@@ -127,7 +127,7 @@ The installation downloads about 600 MB and takes a few minutes. Nothing is inst
 
 **Launch**
 
-- Windows: double-click `MODELEUR_3D.bat`, or `.venv\Scripts\python.exe -m modeleur`
+- Windows: double-click `MODELEUR_3D.bat` (no console; `MODELEUR_3D.bat console` keeps it), or `.venv\Scripts\python.exe -m modeleur`. `CREER_RACCOURCI.bat` creates a "Modeleur 3D" shortcut with the application icon (`CREER_RACCOURCI.bat bureau`: also on the Desktop).
 - macOS / Linux: `.venv/bin/python -m modeleur`
 
 A settings file can be given on the command line:

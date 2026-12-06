@@ -52,3 +52,7 @@ docs/*.pdf
 *.jpeg
 *.webp
 !docs/captures/*.png
+!modeleur/ressources/*.png
+
+# raccourcis Windows (chemins locaux, CREER_RACCOURCI.bat)
+*.lnk

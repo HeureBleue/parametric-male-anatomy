@@ -9,11 +9,44 @@ from pathlib import Path
 os.environ.setdefault("QT_API", "pyside6")   # pyvistaqt passe par qtpy
 
 
+ICONE = Path(__file__).resolve().parent / "ressources" / "icone.png"
+
+
+def _sans_console():
+    """Lancé par pythonw (raccourci, MODELEUR_3D.bat) : pas de console, sys.stdout et
+    sys.stderr valent None ; les bibliothèques qui y écrivent écrivent alors dans le vide."""
+    for nom in ("stdout", "stderr"):
+        if getattr(sys, nom) is None:
+            setattr(sys, nom, open(os.devnull, "w", encoding="utf-8"))
+
+
+def _erreur_au_lancement(exc):
+    """Sans console, une erreur au démarrage serait invisible : boîte de message Windows."""
+    logging.exception("Échec au lancement")
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            None, f"{type(exc).__name__} : {exc}\n\nDétails dans journal.log.", "Modeleur anatomique 3D", 0x10)
+
+
 def main(argv=None):
     argv = sys.argv if argv is None else argv
     racine = Path(__file__).resolve().parents[1]
     logging.basicConfig(filename=racine / "journal.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+    _sans_console()
+    if sys.platform == "win32":
+        # barre des tâches : l'icône de l'application, pas celle de Python
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("modeleur3d.application")
+    try:
+        return _lancer(argv, racine)
+    except Exception as exc:
+        _erreur_au_lancement(exc)
+        return 1
+
+
+def _lancer(argv, racine):
     from PySide6.QtCore import QSettings
 
     from .i18n import definir_langue, tr
@@ -30,6 +63,8 @@ def main(argv=None):
     from PySide6.QtWidgets import QApplication
     app = QApplication(argv)
     app.setApplicationName(tr("Modeleur anatomique 3D"))
+    from PySide6.QtGui import QIcon
+    app.setWindowIcon(QIcon(str(ICONE)))
     apparence.appliquer(app, app_reglages.theme, app_reglages.taille_texte)
     from .interface.fenetre import FenetrePrincipale
     fen = FenetrePrincipale()

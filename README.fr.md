@@ -134,7 +134,7 @@ du dossier `.venv` : supprimer le dossier du projet efface tout.
 
 **Lancement**
 
-- Windows : double-cliquer sur `MODELEUR_3D.bat`, ou `.venv\Scripts\python.exe -m modeleur`
+- Windows : double-cliquer sur `MODELEUR_3D.bat` (sans console ; `MODELEUR_3D.bat console` pour la garder), ou `.venv\Scripts\python.exe -m modeleur`. `CREER_RACCOURCI.bat` crée un raccourci « Modeleur 3D » avec l'icône de l'application (`CREER_RACCOURCI.bat bureau` : aussi sur le Bureau).
 - macOS / Linux : `.venv/bin/python -m modeleur`
 
 On peut donner un fichier de réglages en ligne de commande :
