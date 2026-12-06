@@ -64,6 +64,8 @@ RACCORD_COUTURE = 0.6         # rad : raccord du début du manchon de part et d'
 LIBRE_AVANT_SILLON = 0.5      # cm de peau externe libre avant l'attache du feuillet interne
 GRADIENT_BASE = 2.5           # cm (peau au repos) : avec le cœur physique, la prétension monte de 0 à la
                               # base (prolongement du sac, lâche) à PRETENSION au-delà (verge tendue)
+ADHERENCE_BASE = 0.05         # avec le cœur, adhérence relative à la couture : la peau lâche de la base
+                              # glisse et plisse ; elle remonte à ADHERENCE sur GRADIENT_BASE
 
 
 # --------------------------------------------------------------------------- corps
@@ -456,6 +458,9 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     inv_m[: 2 * nphi] = 0.0                               # base fixe
     inv_m[-2 * nphi:] = 0.0                               # attache au sillon
     k_colle = np.where(colle, ADHERENCE, 0.0)
+    if conjoint is not None:
+        t = F.transition(np.clip(Smat / GRADIENT_BASE, 0.0, 1.0)).ravel()
+        k_colle = k_colle * (ADHERENCE_BASE + (1.0 - ADHERENCE_BASE) * t)
 
     aretes, typ = _aretes(nt, nphi)
     Q = np.stack([R0 * np.cos(PHI), R0 * np.sin(PHI), Zmat], axis=-1).reshape(-1, 3)
