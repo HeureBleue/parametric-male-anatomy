@@ -66,6 +66,7 @@ ATTACHE_INTERNE = 0.4         # cm (peau au repos) de feuillet interne tenu au g
                               # sans lui, le surplus remonte en boucle par-dessus le feuillet externe
 GRADIENT_BASE = 2.5           # cm (peau au repos) : avec le cœur physique, la prétension monte de 0 à la
                               # base (prolongement du sac, lâche) à PRETENSION au-delà (verge tendue)
+PRETENSION_BASE = -0.05        # avec le cœur, prétension à la couture (négative : peau en excès, lâche)
 ADHERENCE_BASE = 0.05         # avec le cœur, adhérence relative à la couture : la peau lâche de la base
                               # glisse et plisse ; elle remonte à ADHERENCE sur GRADIENT_BASE
 
@@ -390,7 +391,7 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     # peau du sac (une seule peau) : nulle à la couture, elle monte le long de la tige
     pre = np.full_like(Smat, PRETENSION)
     if conjoint is not None:
-        pre = PRETENSION * F.transition(np.clip(Smat / GRADIENT_BASE, 0.0, 1.0))
+        pre = PRETENSION_BASE + (PRETENSION - PRETENSION_BASE) * F.transition(np.clip(Smat / GRADIENT_BASE, 0.0, 1.0))
     Zmat = np.vstack([np.zeros((1, nphi)),
                       np.cumsum(np.diff(Smat, axis=0) / (1.0 + 0.5 * (pre[1:] + pre[:-1])), axis=0)])
     dz = np.gradient(Zmat, axis=0)                                  # pas de repos de chaque rangée
