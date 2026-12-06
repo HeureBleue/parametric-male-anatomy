@@ -1,0 +1,162 @@
+{
+  "format": "modeleur3d-parametres",
+  "version": 3,
+  "application": "1.0.0",
+  "date": "2026-12-06T23:02:30",
+  "parametres": {
+    "erection": {
+      "taux": 0.0,
+      "rapport_longueur": 0.7,
+      "rapport_circonference": 0.8,
+      "rapport_gland": 0.85,
+      "tonus": 0.0,
+      "souplesse_peau": 1.0,
+      "couplage": true,
+      "plis_peau": 1.0
+    },
+    "axe": {
+      "longueur_proximale": 5.9664,
+      "longueur_intermediaire": 5.5176,
+      "longueur_precoronale": 1.32,
+      "flexion_proximale": 0.0,
+      "flexion_distale": 0.0
+    },
+    "epaisseurs": {
+      "dorsale_proximale": 1.8719999999999999,
+      "ventrale_proximale": 2.4335999999999998,
+      "dorsale_intermediaire": 1.8252,
+      "ventrale_intermediaire": 2.3634,
+      "dorsale_distale": 1.755,
+      "ventrale_distale": 2.2815
+    },
+    "largeurs": {
+      "proximale": 4.6449,
+      "intermediaire": 4.5279,
+      "distale": 4.3758
+    },
+    "coupe": {
+      "arrondi_section": 0.0,
+      "decalage_spongieux": 1.4742,
+      "rayon_spongieux": 0.6902999999999999,
+      "aplatissement_dorsal": 0.35,
+      "sillon_dorsal": 0.03,
+      "sillons_ventraux": 0.03
+    },
+    "gland": {
+      "rayon_coronal": 0.5265,
+      "rayon_apical": 1.6965,
+      "abaissement_apical": 0.0,
+      "creux_dorsal": 0.0,
+      "longueur": 3.8080000000000003,
+      "saillie_couronne": 0.2,
+      "obliquite_couronne": 1.0,
+      "profondeur_sillon": 0.15,
+      "largeur_sillon": 0.7,
+      "encoche_frein": 0.45,
+      "largeur_encoche": 30.0,
+      "v_frein": 0.12,
+      "frein": 0.06,
+      "meat_longueur": 0.65,
+      "meat_largeur": 0.1,
+      "meat_profondeur": 0.18,
+      "meat_decalage": 0.15
+    },
+    "posture": {
+      "elevation": 20.0,
+      "raccord_elevation": 5.0,
+      "azimut": 0.0,
+      "courbure_laterale": 0.0,
+      "position_courbure_laterale": 0.5,
+      "etendue_courbure_laterale": 0.4,
+      "torsion": 0.0,
+      "gravite_inclinaison": 0.0,
+      "gravite_roulis": 0.0
+    },
+    "prepuce": {
+      "peau_continue": false,
+      "longueur_peau": 9.7,
+      "present": true,
+      "physique": true,
+      "ouverture": 1.0,
+      "manipulation": 0.0,
+      "couverture": 0.45,
+      "epaisseur": 0.22,
+      "debord": 0.5,
+      "forme_bout": 1.6,
+      "pli": 0.15,
+      "relief_bord": 100.0,
+      "orifice": 0.15,
+      "pans_frein": 1.0,
+      "recul": 0.0
+    },
+    "details": {
+      "raphe": 0.03,
+      "veines": true,
+      "veines_dorsale_double": false,
+      "veines_laterales": 0,
+      "veines_ramification": 0.5,
+      "veines_etalement": 0.5,
+      "veines_calibre": 0.264,
+      "veines_saillie": 0.07,
+      "veines_profondeur": 0.35,
+      "veines_sinuosite": 0.35,
+      "veines_graine": 7
+    },
+    "socle": {
+      "present": true,
+      "rayon_raccord": 0.9,
+      "demi_largeur": 7.5,
+      "hauteur_haut": 6.0,
+      "hauteur_bas": 8.5,
+      "epaisseur": 3.0,
+      "bombement": 1.2,
+      "arrondi": 1.0,
+      "recul_perinee": 4.0,
+      "ecart_cuisses": 6.0,
+      "pli_aine": 0.5,
+      "coussinet": 1.5
+    },
+    "scrotum": {
+      "present": true,
+      "physique": true,
+      "largeur": 6.6,
+      "hauteur": 5.8,
+      "profondeur": 4.8,
+      "testicule_longueur": 4.4,
+      "testicule_diametre": 2.9,
+      "epaisseur_tissu": 0.35,
+      "contraction": 0.2,
+      "plenitude": 0.3,
+      "rides": 0.5,
+      "ecartement": 0.62,
+      "sillon": 0.55,
+      "asymetrie": 0.5,
+      "relachement": 0.2,
+      "col": 0.15,
+      "abaissement": 0.3,
+      "peau_unique": true,
+      "coeur": true,
+      "qualite": 1,
+      "attache_verge": 1.2,
+      "avancee": 0.0
+    },
+    "anatomie": {
+      "epaisseur_peau": 0.2,
+      "epaisseur_buck": 0.05,
+      "albuginee_dorsale": 0.2,
+      "albuginee_ventrale": 0.08,
+      "cloison": 0.12,
+      "penetration_gland": 0.35,
+      "longueur_racines": 6.0,
+      "ecart_racines": 2.4,
+      "bulbe_longueur": 4.0,
+      "bulbe_rayon": 1.2,
+      "uretre_largeur": 0.5
+    },
+    "maillage": {
+      "resolution_angulaire": 128,
+      "resolution_axiale": 260,
+      "resolution_scrotum": 40
+    }
+  }
+}
