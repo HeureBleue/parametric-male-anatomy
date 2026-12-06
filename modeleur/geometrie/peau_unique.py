@@ -93,6 +93,8 @@ TOL_CHAUD = 5e-4          # idem en partant de l'équilibre précédent
 TRANCHE = 50               # tours entre deux réévaluations des contacts poche / verge
 JEU = 0.03                 # cm entre la poche et la surface de la verge
 
+from . import chaud  # noqa: E402
+
 _CACHE = CacheLRU(120 * 2**20)        # 120 Mo au plus (évincement LRU)
 
 
@@ -477,26 +479,41 @@ def _sur_sac(sac, omega):
 
 def construire_peau_unique(rv, sac, p, apercu=False):
     """Fusionne la verge `rv.piece` et le sac `sac` en une seule nappe. Renvoie la pièce.
-    Mêmes verge, sac et réglages : même nappe, reprise du cache (copie)."""
+    Mêmes verge, sac, réglages et départ (chaud.py) : même nappe, reprise du cache (copie)."""
     from dataclasses import astuple
     h = hashlib.blake2b(digest_size=16)
     for a in (rv.piece.points, rv.piece.normales, sac.points, np.asarray(rv.infos["spheres"][0])
               if rv.infos.get("spheres") is not None else np.zeros(0)):
         h.update(np.ascontiguousarray(a).tobytes())
     h.update(repr((astuple(p.scrotum), bool(apercu))).encode())
-    cle_piece = ("piece", h.digest())
-    if cle_piece in _CACHE:
-        c = _CACHE[cle_piece]
-        out = Piece(c.nom, c.points.copy(), c.quads, c.triangles, c.normales.copy(),
-                    {k: v.copy() for k, v in c.attributs.items()}, c.uv, c.quads_uv, c.triangles_uv, c.grille)
-        out.infos = c.infos
-        return out
-    piece = _construire(rv, sac, p, apercu)
-    _CACHE[cle_piece] = piece
-    return construire_peau_unique(rv, sac, p, apercu)
+    locale = ("peau_unique", "piece", h.digest())
+    piece = None if apercu else chaud.lire(locale)
+    if piece is None:
+        # calcul complet : le résultat dépend du départ (état de cette construction) ; aperçu :
+        # départ depuis le modèle précédent, quel qu'il soit
+        depart = _CACHE.get(("etat",)) if apercu else chaud.lire(ETAT_LOCAL)
+        cle_piece = ("piece", h.digest(), chaud.empreinte(depart))
+        if cle_piece in _CACHE:
+            piece, etat = _CACHE[cle_piece]
+        else:
+            piece = _construire(rv, sac, p, apercu, depart)
+            etat = piece.etat_equilibre
+            _CACHE[cle_piece] = (piece, etat)
+        if not apercu:
+            chaud.ranger(ETAT_LOCAL, etat)
+            chaud.ranger(locale, piece)
+    c = piece
+    out = Piece(c.nom, c.points.copy(), c.quads, c.triangles, c.normales.copy(),
+                {k: v.copy() for k, v in c.attributs.items()}, c.uv, c.quads_uv, c.triangles_uv, c.grille)
+    out.infos = c.infos
+    return out
 
 
-def _construire(rv, sac, p, apercu):
+ETAT_LOCAL = ("peau_unique", "etat")
+
+
+def _construire(rv, sac, p, apercu, prec=None):
+    """`prec` : équilibre de départ (K, N, nv, X0, déplacement) ou None (à froid)."""
     from .scrotum import Paroi, _rides
     sc = p.scrotum
     verge = rv.piece
@@ -794,22 +811,20 @@ def _construire(rv, sac, p, apercu):
         h.update(np.ascontiguousarray(a).tobytes())
     h.update(bytes([bool(apercu)]))
     h.update(pression.tobytes())
+    # Départ à chaud : on reprend le déplacement d'un équilibre précédent (`prec`), appliqué à
+    # la nouvelle forme de départ ; quelques dizaines de tours au lieu d'une résolution complète.
+    # En calcul complet, seulement depuis une forme voisine (passe précédente du cœur).
+    X0 = X.copy()
+    if prec is not None and not apercu:
+        d_, _ = cKDTree(prec[3]).query(X0, workers=-1)
+        if float(np.percentile(d_, 95)) >= SEUIL_CHAUD:
+            prec = None
+    h.update(chaud.empreinte(prec))
     empreinte = ("resultat", h.digest())
-    cle = ("etat",)                    # dernier équilibre, quelle que soit la résolution
+    cle = ("etat",)                    # dernier équilibre (départ de l'aperçu suivant)
     if empreinte in _CACHE:
-        X[libre], dmax, iterations = _CACHE[empreinte]
+        X[libre], dmax, iterations, etat = _CACHE[empreinte]
     else:
-        # Départ à chaud : on reprend le déplacement de l'équilibre précédent (même topologie),
-        # appliqué à la nouvelle forme de départ. Un petit changement de réglage ne demande
-        # alors que quelques dizaines de tours au lieu d'une résolution complète.
-        X0 = X.copy()
-        prec = _CACHE.get(cle)
-        if prec is not None and not apercu:
-            # calcul complet : départ à chaud seulement depuis un modèle voisin (petit réglage),
-            # sinon l'équilibre dépendrait de l'historique
-            d_, _ = cKDTree(prec[3]).query(X0, workers=-1)
-            if float(np.percentile(d_, 95)) >= SEUIL_CHAUD:
-                prec = None
         if prec is not None:
             try:
                 D0 = _depart_a_chaud(prec, X0, K, N, nv, boucle)
@@ -855,8 +870,9 @@ def _construire(rv, sac, p, apercu):
             if dmax < (TOLERANCE if prec is None else TOL_CHAUD) and not apercu:
                 break                              # équilibre atteint
         iterations = fait
-        _CACHE[cle] = (K, N, nv, X0, X - X0)
-        _CACHE[empreinte] = (X[libre].copy(), dmax, iterations)
+        etat = (K, N, nv, X0, X - X0)
+        _CACHE[cle] = etat
+        _CACHE[empreinte] = (X[libre].copy(), dmax, iterations, etat)
 
     # ------------------------------------------------ lissage de Taubin de la poche
     # Les plis de compression plus fins que deux mailles ne sont que du crénelage : un lissage
@@ -944,4 +960,5 @@ def _construire(rv, sac, p, apercu):
     piece.infos = {**getattr(sac, "infos", {}), "peau_unique": {
         "fenetre": (i0, i1, j0, j1), "anneaux": K, "boucle": N, "iterations": iterations,
         "deplacement_final": float(dmax), "debut_poche": base, "sommets_boucle": boucle}}
+    piece.etat_equilibre = etat        # départ à chaud des résolutions suivantes (chaud.py)
     return piece

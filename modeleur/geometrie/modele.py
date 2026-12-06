@@ -56,6 +56,12 @@ class Modele:
 
 def construire_modele(p, apercu=False) -> Modele:
     """`apercu` : reconstruction rapide pendant le glissement d'un curseur (scrotum)."""
+    from . import chaud
+    with chaud.construction():         # départs à chaud entre passes, jamais d'un modèle à l'autre
+        return _construire_modele(p, apercu)
+
+
+def _construire_modele(p, apercu):
     t0 = time.perf_counter()
     p0 = p
     sc0 = p0.scrotum

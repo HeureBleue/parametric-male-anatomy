@@ -632,38 +632,54 @@ def construire_scrotum(p, infos_verge, apercu=False) -> Piece:
     """Pièce « scrotum ». En physique, le résultat est gardé en cache : tant que rien de ce
     dont dépend l'équilibre ne change, la simulation n'est pas refaite. En aperçu (curseur
     en mouvement), la résolution part de l'équilibre précédent avec moins d'itérations ; le
-    calcul complet, depuis la forme de repos, est fait au relâchement."""
+    calcul complet part à froid, ou de l'équilibre d'une passe précédente de la même
+    construction (chaud.py) : il ne dépend que des réglages."""
+    from . import chaud
     sc = p.scrotum
     res = int(p.maillage.resolution_scrotum)
     if not sc.physique:
         return _construire_analytique(p, infos_verge, res)
     infos_verge = _infos_arrondies(infos_verge)
     cle = _cle(p, infos_verge)
-    trouve = _CACHE.get(("complet", cle))
-    if trouve is not None:
-        return _copie(trouve)
     n, niveaux = niveaux_subdivision(res)
-    # aperçu : peu d'itérations ; complet : même convergence qu'à froid, mais depuis l'équilibre
-    # précédent (un petit réglage ne coûte que quelques itérations)
-    it, tol = (30, 2e-3) if apercu else (120, 2e-4)
-    sim = Simulation(p, infos_verge, n)
-    depart = _CACHE.get(("etat", n))
-    if depart is not None and not apercu and not _proche(depart[2], sim.X0):
-        depart = None                  # modèle précédent trop différent : calcul complet à froid
-    if depart is not None and not apercu:
-        tol = TOL_CHAUD
-    try:
-        Xs = sim.resoudre(iterations=it, tolerance=tol, depart=depart)
-    except FloatingPointError:
-        if depart is None:
-            raise
-        # équilibre précédent trop éloigné (réglages très différents) : simulation neuve à froid
-        sim = Simulation(p, infos_verge, n)
-        Xs = sim.resoudre(iterations=it if not apercu else 80, tolerance=tol)
-    _CACHE[("etat", n)] = (Xs, sim.C, sim.X0)
-    piece = _affiner(sim, n, niveaux)
+    locale = ("scrotum", "complet", cle)
     if not apercu:
-        _CACHE[("complet", cle)] = piece           # annuler / rétablir : même résultat, sans calcul
+        trouve = chaud.lire(locale)
+        if trouve is not None:
+            return _copie(trouve)
+    depart = _CACHE.get(("etat", n)) if apercu else chaud.lire(("scrotum", "etat", n))
+    sim = None
+    if depart is not None and not apercu:
+        sim = Simulation(p, infos_verge, n)
+        if not _proche(depart[2], sim.X0):
+            depart = None              # forme trop différente : calcul complet à froid
+    cle_c = ("complet", cle, chaud.empreinte(depart))
+    trouve = None if apercu else _CACHE.get(cle_c)
+    if trouve is None:
+        # aperçu : peu d'itérations ; complet : même convergence qu'à froid, mais depuis un
+        # équilibre voisin (quelques itérations)
+        it, tol = (30, 2e-3) if apercu else (120, 2e-4)
+        if depart is not None and not apercu:
+            tol = TOL_CHAUD
+        sim = sim or Simulation(p, infos_verge, n)
+        try:
+            Xs = sim.resoudre(iterations=it, tolerance=tol, depart=depart)
+        except FloatingPointError:
+            if depart is None:
+                raise
+            # équilibre précédent trop éloigné (réglages très différents) : simulation neuve à froid
+            sim = Simulation(p, infos_verge, n)
+            Xs = sim.resoudre(iterations=it if not apercu else 80, tolerance=tol)
+        etat = (Xs, sim.C, sim.X0)
+        _CACHE[("etat", n)] = etat     # départ de l'aperçu suivant
+        piece = _affiner(sim, n, niveaux)
+        if not apercu:
+            _CACHE[cle_c] = (piece, etat)          # annuler / rétablir : même résultat, sans calcul
+    else:
+        piece, etat = trouve
+    if not apercu:
+        chaud.ranger(("scrotum", "etat", n), etat)
+        chaud.ranger(locale, piece)
     return _copie(piece)
 
 
