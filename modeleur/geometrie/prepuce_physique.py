@@ -62,6 +62,8 @@ RESERVE_TIGE = 0.2            # part du raccourcissement de la tige dont la peau
 DEPASSE_COUTURE = 0.25        # cm : le manchon part ce peu au-dessus de la couture du sac
 RACCORD_COUTURE = 0.6         # rad : raccord du début du manchon de part et d'autre de la couture
 LIBRE_AVANT_SILLON = 0.5      # cm de peau externe libre avant l'attache du feuillet interne
+ATTACHE_INTERNE = 0.4         # cm (peau au repos) de feuillet interne tenu au gland avant son attache :
+                              # sans lui, le surplus remonte en boucle par-dessus le feuillet externe
 GRADIENT_BASE = 2.5           # cm (peau au repos) : avec le cœur physique, la prétension monte de 0 à la
                               # base (prolongement du sac, lâche) à PRETENSION au-delà (verge tendue)
 ADHERENCE_BASE = 0.05         # avec le cœur, adhérence relative à la couture : la peau lâche de la base
@@ -459,6 +461,7 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     inv_m[: 2 * nphi] = 0.0                               # base fixe
     inv_m[-2 * nphi:] = 0.0                               # attache au sillon
     k_colle = np.where(colle, ADHERENCE, 0.0)
+    k_colle = np.where((Smat >= total[None, :] - ATTACHE_INTERNE).ravel(), ADHERENCE, k_colle)
     if conjoint is not None:
         t = F.transition(np.clip(Smat / GRADIENT_BASE, 0.0, 1.0)).ravel()
         k_colle = k_colle * (ADHERENCE_BASE + (1.0 - ADHERENCE_BASE) * t)
