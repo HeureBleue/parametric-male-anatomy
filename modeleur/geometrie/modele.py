@@ -154,7 +154,7 @@ def _prepuce_physique(p0, rv, etat, piece, conjoint=False):
         commun["appliquer"](positions[0], C, coeur, fait, vmax[0])
     P, quads, muq = PP.maillage(X, ep, muq, phi, rv.axe)
     PP.corriger_contact_distal(P, quads, X, rv.infos["profil"].a_c0, piece)
-    PP.ajouter(piece, P, quads, muq, PREPUCE)
+    PP.ajouter(piece, P, quads, muq, PREPUCE, PP.coordonnees_materielles(X, phi))
 
 
 def _coupler_coeur(p0, p, etat):

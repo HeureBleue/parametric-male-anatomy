@@ -89,6 +89,14 @@ class Materiau:
     variation: float = 0.5                # variations de pigmentation
     humidite: float = 0.6                 # muqueuses (gland, méat, feuillet interne) : reflet humide
     occlusion: float = 0.6                # creux, plis et sillons assombris
+    # textures de peau (rendu/peau.py, donnees/textures_peau.json) : désactivées, le rendu
+    # procédural seul sert de témoin
+    textures: bool = False
+    texture_couleur: float = 0.6          # grain de couleur (rapport à la moyenne de la texture)
+    texture_rugosite: float = 0.5         # reflet modulé par la rugosité
+    texture_relief: float = 0.4           # relief des cartes de normales
+    texture_echelle: float = 1.0          # taille du grain (× donnees/textures_peau.json)
+    carnation: str = ""                   # palette de la bibliothèque ("" : couleurs libres)
     # zones de couleur (rendu/zones.py, donnees/zones_couleur.json) : peau, gland et scrotum sont
     # les emplacements 1 à 3 ; les suivants ici ("" : couleur dérivée)
     emplacements_sup: list = field(default_factory=lambda: _zones().emplacements_sup_par_defaut())
@@ -187,6 +195,9 @@ class Scene:
                 if "detail" in m.point_data:
                     m.point_data["detail"] = peau.detail(nom, piece)
                     m.point_data["humide"] = peau.humide(nom, piece)
+                if "materielle" in m.point_data:
+                    m.point_data["materielle"], m.point_data["materielle_sac"] = peau.materielles(nom, piece)
+                    m.point_data["zones_tex"] = peau.zones_texture(nom, piece)
             self._appliquer_coupe()
             self._reconstruire_anatomie()
             self._maj_extras()
@@ -249,6 +260,9 @@ class Scene:
             and self.affichage.mode in ("Surface", "Surface + arêtes") \
             and not (self.affichage.anatomie and not self.plans_coupe())   # peau translucide : rendu simple
 
+    def _textures_actives(self):
+        return self.materiau.textures and self._shader_peau_actif() and peau.textures_disponibles()
+
     def _preparer_peau(self, nom, acteur, m, piece):
         """Remplace le mappeur de pyvista par un vtkPolyDataMapper OpenGL : lui seul sait
         transmettre au shader l'attribut « detail » (quantité de micro-relief)."""
@@ -262,6 +276,14 @@ class Scene:
         vm.SetColorModeToDirectScalars()
         vm.MapDataArrayToVertexAttribute("detailMC", "detail", vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS, -1)
         vm.MapDataArrayToVertexAttribute("humideMC", "humide", vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS, -1)
+        if self._textures_actives():
+            m.point_data["materielle"], m.point_data["materielle_sac"] = peau.materielles(nom, piece)
+            m.point_data["zones_tex"] = peau.zones_texture(nom, piece)
+            vm.MapDataArrayToVertexAttribute("matMC", "materielle", vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS, -1)
+            vm.MapDataArrayToVertexAttribute("sacMC", "materielle_sac", vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS, -1)
+            vm.MapDataArrayToVertexAttribute("zonesMC", "zones_tex", vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS, -1)
+            for cle, t in peau.textures(self.materiau.carnation)[0].items():
+                acteur.GetProperty().SetTexture(cle, t)
         acteur.SetMapper(vm)
 
     def _appliquer_shaders(self):
@@ -273,10 +295,14 @@ class Scene:
             sp.ClearAllFragmentShaderReplacements()
             if n is None or not self._shader_peau_actif() or "detail" not in self.maillages[nom].point_data:
                 continue
-            sp.AddVertexShaderReplacement("//VTK::Normal::Dec", True, peau.VS_DEC, False)
-            sp.AddVertexShaderReplacement("//VTK::Normal::Impl", True, peau.VS_IMPL, False)
-            sp.AddFragmentShaderReplacement("//VTK::Normal::Dec", True, peau.FS_DEC, False)
-            sp.AddFragmentShaderReplacement("//VTK::Light::Impl", False, peau.fs_impl(n), False)
+            tex = self._textures_actives() and "materielle" in self.maillages[nom].point_data
+            sp.AddVertexShaderReplacement("//VTK::Normal::Dec", True,
+                                          peau.VS_DEC + (peau.VS_DEC_TEX if tex else ""), False)
+            sp.AddVertexShaderReplacement("//VTK::Normal::Impl", True,
+                                          peau.VS_IMPL + (peau.VS_IMPL_TEX if tex else ""), False)
+            sp.AddFragmentShaderReplacement("//VTK::Normal::Dec", True,
+                                            peau.FS_DEC + (peau.FS_DEC_TEX if tex else ""), False)
+            sp.AddFragmentShaderReplacement("//VTK::Light::Impl", False, peau.fs_impl(n, tex), False)
             self._uniformes_peau(a)
 
     def _uniformes_peau(self, acteur):
@@ -286,6 +312,17 @@ class Scene:
         u.SetUniformf("peauVeloute", float(mt.veloute))
         u.SetUniformf("peauRelief", float(2.0 * mt.micro_relief))
         u.SetUniformf("peauHumidite", float(mt.humidite))
+        if self._textures_actives():
+            c = peau.config_textures()
+            moy_c, moy_r = peau.textures(mt.carnation)[1]
+            for i, mc in enumerate(moy_c):
+                u.SetUniform3f(f"texMoyC{i}", [float(x) for x in np.maximum(mc, 1e-3)])
+            u.SetUniform4f("texMoyR", [float(x) for x in moy_r])
+            u.SetUniformf("texEchelle", float(c["echelle_cm"]) * max(float(mt.texture_echelle), 0.05))
+            u.SetUniformf("texPente", float(c["pente"]))
+            u.SetUniformf("texCouleur", float(mt.texture_couleur))
+            u.SetUniformf("texRugosite", float(mt.texture_rugosite))
+            u.SetUniformf("texRelief", float(mt.texture_relief))
 
     def _reconstruire_acteurs(self):
         for a in self.acteurs.values():
@@ -641,11 +678,17 @@ class Scene:
         if "prereglage" in changes and changes["prereglage"] in MATERIAUX:
             for k, v in MATERIAUX[changes["prereglage"]].items():
                 setattr(self.materiau, k, v)
+        if changes.get("carnation"):
+            # une palette fixe les couleurs de base ; la texture n'en garde que le grain
+            cibles = peau.palettes().get(changes["carnation"], {})
+            for zone, cle in (("peau_exterieure", "peau"), ("gland", "gland"), ("peau_scrotale", "scrotum")):
+                if zone in cibles and cle not in changes:
+                    changes[cle] = cibles[zone].lower()
         for k, v in changes.items():
             setattr(self.materiau, k, v)
         if self.modele is None:
             return
-        if any(k in changes for k in ("pbr", "prereglage", "rendu_peau")):
+        if any(k in changes for k in ("pbr", "prereglage", "rendu_peau", "textures", "carnation")):
             self._reconstruire_acteurs()
         else:
             for nom, a in self.acteurs.items():

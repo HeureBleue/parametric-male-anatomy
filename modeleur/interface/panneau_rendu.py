@@ -34,6 +34,21 @@ def _combo(choix, courant):
     return c
 
 
+# mots des noms de palettes (dossiers de textures/…/carnations) → texte affiché, traduit
+_MOTS_CARNATION = {"ivoire": "ivoire", "clair": "clair", "miel": "miel", "beige": "beige",
+                   "ambre": "ambre", "brun": "brun", "moyen": "moyen", "fonce": "foncé",
+                   "profond": "profond", "ebene": "ébène", "neutre": "neutre", "rose": "rosé",
+                   "dore": "doré", "olive": "olive"}
+
+
+def _nom_carnation(nom):
+    """« 06_clair_rose » → « 06 · clair rosé » (mots traduits) ; "" → « Couleurs libres »."""
+    if not nom:
+        return tr("Couleurs libres")
+    num, _, reste = nom.partition("_")
+    return f"{num} · " + " ".join(tr(_MOTS_CARNATION.get(m, m)) for m in reste.split("_"))
+
+
 def _aide(texte):
     lab = QLabel(texte)
     lab.setWordWrap(True)
@@ -152,6 +167,15 @@ class PanneauRendu(QTabWidget):
         self.w_mat = {}
         self.w_mat["prereglage"] = self._lier(_combo(list(MATERIAUX), m.prereglage), am, "prereglage")
         f.addRow(tr("Préréglage"), self.w_mat["prereglage"])
+        from ..rendu import peau
+        c = QComboBox()
+        for v in [""] + sorted(peau.palettes()):
+            c.addItem(_nom_carnation(v), v)
+        c.setCurrentIndex(max(0, c.findData(m.carnation)))
+        c.setToolTip(tr("Palette de la bibliothèque de textures : fixe les couleurs de la peau, du "
+                        "gland et du sac, et le grain de couleur des textures de peau."))
+        self.w_mat["carnation"] = self._lier(c, am, "carnation")
+        f.addRow(tr("Carnation"), self.w_mat["carnation"])
         for cle, texte in [("peau", "Peau"), ("gland", "Gland"), ("scrotum", "Scrotum")]:
             self.w_mat[cle] = self._lier(BoutonCouleur(getattr(m, cle)), am, cle)
             f.addRow(tr(texte), self.w_mat[cle])
@@ -180,6 +204,17 @@ class PanneauRendu(QTabWidget):
                            ("occlusion", "Creux et plis assombris")]:
             self.w_mat[cle] = self._lier(_curseur(0, 1, 0.01, getattr(m, cle)), am, cle)
             f.addRow(tr(texte), self.w_mat[cle])
+        self.w_mat["textures"] = self._lier(Case(tr("Textures de peau"), m.textures), am, "textures")
+        self.w_mat["textures"].setToolTip(tr(
+            "Grain de peau tiré d'images (couleur, rugosité, relief), collé à la peau : il suit le "
+            "prépuce quand il glisse.\nDemande l'éclairage de peau."))
+        f.addRow(self.w_mat["textures"])
+        for cle, texte, mini, maxi in [("texture_couleur", "Textures : grain de couleur", 0, 1),
+                                       ("texture_rugosite", "Textures : rugosité", 0, 1),
+                                       ("texture_relief", "Textures : relief", 0, 2),
+                                       ("texture_echelle", "Textures : taille du grain", 0.25, 4)]:
+            self.w_mat[cle] = self._lier(_curseur(mini, maxi, 0.01, getattr(m, cle)), am, cle)
+            f.addRow(tr(texte), self.w_mat[cle])
         self.w_mat["pbr"] = self._lier(Case(tr("Rendu physique (PBR)"), m.pbr), am, "pbr")
         f.addRow(self.w_mat["pbr"])
         self.w_mat["metal"] = self._lier(_curseur(0, 1, 0.01, m.metal), am, "metal")
@@ -192,7 +227,9 @@ class PanneauRendu(QTabWidget):
         self.scene.appliquer_materiau(**changes)
         if "prereglage" in changes:
             self.synchroniser()
-        elif {"peau", "gland", "scrotum", "teinte_gland"} & set(changes):
+        elif {"peau", "gland", "scrotum", "teinte_gland", "carnation"} & set(changes):
+            for cle in ("peau", "gland", "scrotum"):
+                self.w_mat[cle].definir(getattr(self.scene.materiau, cle))
             self.panneau_couleurs.synchroniser()
 
     def quitter_couleurs(self):

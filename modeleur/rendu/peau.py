@@ -29,6 +29,19 @@ Couleurs (calculées en NumPy, par sommet)
   définis en coordonnées du modèle (ils ne glissent pas quand la caméra bouge) et appliqués
   par perturbation de la normale à partir des dérivées écran (Mikkelsen 2010, « bump mapping » sans paramétrisation). Chaque octave
   s'efface quand elle devient plus fine qu'un pixel (pas de scintillement).
+
+Textures de peau (option, donnees/textures_peau.json)
+-----------------------------------------------------
+* trois zones (peau extérieure, feuillet interne, peau du sac), chacune couleur, rugosité et
+  normales ; le gland garde le rendu procédural ;
+* lues en projection sur trois plans (« triplanaire ») autour de coordonnées matérielles :
+  la peau de la verge dépliée sur un cylindre (angle, abscisse le long de l'axe ; prépuce
+  simulé : sa place au repos), la poche du sac à sa position. Une texture suit donc le
+  point de peau quand le prépuce glisse, sans couture autour de la tige ;
+* la couleur module la teinte des zones de couleur (rapport à la moyenne de la texture : les
+  carnations restent celles du matériau) ; la rugosité module le reflet ; les normales
+  perturbent la normale par les dérivées écran, comme le micro-relief procédural, qui
+  s'efface d'autant (pas de relief compté deux fois).
 """
 from __future__ import annotations
 
@@ -174,6 +187,96 @@ def detail(nom, piece) -> np.ndarray:
     return (1.0 - 0.75 * pg + 0.35 * piece.attributs.get("poids_scrotum", 0)).astype(np.float32)
 
 
+# --------------------------------------------------------------------------- textures
+_TEXTURES: dict = {}
+
+
+def config_textures() -> dict:
+    from ..donnees import lire_json
+    return lire_json("textures_peau.json")
+
+
+def textures_disponibles() -> bool:
+    from ..donnees import DOSSIER
+    c = config_textures()
+    racine = DOSSIER.parent / c["dossier"]
+    return all((racine / z / f).is_file() for z in c["zones"] for f in c["cartes"].values())
+
+
+def palettes() -> dict:
+    """{palette : {zone : "#rrggbb"}} lues dans le CSV de la bibliothèque ({} s'il manque)."""
+    import csv
+    from ..donnees import DOSSIER
+    c = config_textures()
+    f = DOSSIER.parent / c["dossier"] / c.get("palettes", "palettes.csv")
+    if not f.is_file():
+        return {}
+    out: dict = {}
+    with open(f, encoding="utf-8-sig", newline="") as fh:
+        for ligne in csv.DictReader(fh):
+            out.setdefault(ligne["palette"], {})[ligne["zone"]] = ligne["cible_srgb"]
+    return out
+
+
+def textures(palette: str = ""):
+    """{nom du sampler : vtkTexture} et moyennes (couleur RVB par zone, rugosité par zone),
+    lues une fois par palette. Noms : peauC0..3 (couleur), peauR0..3 (rugosité), peauN0..3
+    (normales). La couleur vient de la palette si elle existe, sinon de la carte commune."""
+    if palette in _TEXTURES:
+        return _TEXTURES[palette]
+    import pyvista as pv
+    from ..donnees import DOSSIER
+    c = config_textures()
+    racine = DOSSIER.parent / c["dossier"]
+    tex, moy_c, moy_r = {}, [], []
+    for i, z in enumerate(c["zones"]):
+        for lettre, carte in (("C", "couleur"), ("R", "rugosite"), ("N", "normale")):
+            f = racine / z / c["cartes"][carte]
+            if lettre == "C" and palette:
+                fp = racine / c.get("carnations", "carnations") / palette / f"{z}.png"
+                f = fp if fp.is_file() else f
+            t = pv.read_texture(str(f))
+            t.repeat = True
+            t.interpolate = True
+            t.mipmap = True
+            tex[f"peau{lettre}{i}"] = t
+            img = np.asarray(t.to_image().point_data.active_scalars, dtype=float)[:, :3] / 255.0
+            if lettre == "C":
+                moy_c.append(img.mean(axis=0))
+            elif lettre == "R":
+                moy_r.append(float(img[:, 0].mean()))
+    _TEXTURES[palette] = (tex, (moy_c, moy_r))
+    return _TEXTURES[palette]
+
+
+def materielles(nom, piece):
+    """Deux jeux de coordonnées matérielles (cm) par sommet, (n, 3) chacun : peau de la verge
+    dépliée sur un cylindre (angle, abscisse), prépuce simulé à sa place au repos ; peau du
+    sac à sa position. Le shader lit chaque zone avec son jeu et fond les résultats : fondre
+    les coordonnées elles-mêmes écraserait la texture en stries à la jonction verge-sac."""
+    att = piece.attributs
+    P = np.asarray(piece.points, dtype=np.float32)
+    if nom == "scrotum" or "angle" not in att or "axial" not in att:
+        return P, P
+    R = float(config_textures().get("rayon_cm", 2.0))
+    ang, s = np.asarray(att["angle"], float).copy(), np.asarray(att["axial"], float).copy()
+    if "materiel_s" in att:
+        ok = np.isfinite(att["materiel_s"])
+        s[ok], ang[ok] = att["materiel_s"][ok], att["materiel_phi"][ok]
+    cyl = np.column_stack([R * np.cos(ang), R * np.sin(ang), s])
+    return cyl.astype(np.float32), P
+
+
+def zones_texture(nom, piece) -> np.ndarray:
+    """Par sommet : part de feuillet interne, part de peau du sac, 1 − part du gland."""
+    n = piece.nb_sommets
+    if nom == "scrotum":
+        return np.tile(np.array([0.0, 1.0, 1.0], np.float32), (n, 1))
+    att = piece.attributs
+    z = lambda k: np.clip(np.asarray(att.get(k, np.zeros(n)), float), 0, 1)  # noqa: E731
+    return np.column_stack([z("muqueuse"), z("poids_scrotum"), 1.0 - z("poids_gland")]).astype(np.float32)
+
+
 # --------------------------------------------------------------------------- GLSL
 VS_DEC = """//VTK::Normal::Dec
 in float detailMC;
@@ -232,18 +335,101 @@ float peauHauteur(vec3 p, float pixel)
 """
 
 
-def fs_impl(nb_lumieres):
+VS_DEC_TEX = """
+in vec3 matMC;
+in vec3 sacMC;
+in vec3 zonesMC;
+out vec3 matVSOutput;
+out vec3 sacVSOutput;
+out vec3 zonesVSOutput;
+"""
+
+VS_IMPL_TEX = """
+  matVSOutput = matMC;
+  sacVSOutput = sacMC;
+  zonesVSOutput = zonesMC;
+"""
+
+FS_DEC_TEX = """
+in vec3 matVSOutput;
+in vec3 sacVSOutput;
+in vec3 zonesVSOutput;
+// poids des trois plans de projection, d'après l'orientation de la surface dans l'espace matériel
+vec3 peauPoids(vec3 dmx, vec3 dmy)
+{
+  vec3 nm = cross(dmx, dmy);
+  vec3 tw = pow(abs(nm) / max(length(nm), 1e-12), vec3(4.0));
+  return tw / (tw.x + tw.y + tw.z + 1e-6);
+}
+vec4 peauTri(sampler2D t, vec3 m, vec3 w)
+{
+  return texture(t, m.yz) * w.x + texture(t, m.xz) * w.y + texture(t, m.xy) * w.z;
+}
+// dérivées écran (x, y) de la hauteur donnée par une carte de normales (OpenGL), projetée sur
+// les trois plans ; dmx, dmy : dérivées écran des coordonnées matérielles (cm)
+vec2 peauPente(sampler2D t, vec3 m, vec3 w, vec3 dmx, vec3 dmy)
+{
+  vec3 a = texture(t, m.yz).xyz * 2.0 - 1.0;
+  vec3 b = texture(t, m.xz).xyz * 2.0 - 1.0;
+  vec3 c = texture(t, m.xy).xyz * 2.0 - 1.0;
+  vec2 ga = -a.xy / max(a.z, 0.3);
+  vec2 gb = -b.xy / max(b.z, 0.3);
+  vec2 gc = -c.xy / max(c.z, 0.3);
+  return vec2(w.x * dot(ga, dmx.yz) + w.y * dot(gb, dmx.xz) + w.z * dot(gc, dmx.xy),
+              w.x * dot(ga, dmy.yz) + w.y * dot(gb, dmy.xz) + w.z * dot(gc, dmy.xy));
+}
+"""
+
+FS_TEX = """
+  // textures de peau : trois zones, projection sur trois plans des coordonnées matérielles
+  float tG = 1.0 - clamp(zonesVSOutput.z, 0.0, 1.0);
+  float tI = clamp(zonesVSOutput.x, 0.0, 1.0) * (1.0 - tG);
+  float tS = clamp(zonesVSOutput.y, 0.0, 1.0) * max(1.0 - tI - tG, 0.0);
+  float tE = max(1.0 - tI - tS - tG, 0.0);
+  float tF = 1.0;
+  // verge et feuillet : peau dépliée (m) ; sac et gland : surface en place (q)
+  vec3 dmx = dFdx(matVSOutput);
+  vec3 dmy = dFdy(matVSOutput);
+  vec3 tw = peauPoids(dmx, dmy);
+  vec3 tm = matVSOutput / texEchelle;
+  vec3 dqx = dFdx(sacVSOutput);
+  vec3 dqy = dFdy(sacVSOutput);
+  vec3 qw = peauPoids(dqx, dqy);
+  vec3 tq = sacVSOutput / texEchelle;
+  vec3 tc = tE * peauTri(peauC0, tm, tw).rgb / texMoyC0 + tI * peauTri(peauC1, tm, tw).rgb / texMoyC1
+          + tS * peauTri(peauC2, tq, qw).rgb / texMoyC2 + tG * peauTri(peauC3, tq, qw).rgb / texMoyC3;
+  vec3 teinte = mix(vec3(1.0), tc, texCouleur);
+  diffuseColor *= teinte;
+  ambientColor *= teinte;
+  float tr = tE * peauTri(peauR0, tm, tw).r + tI * peauTri(peauR1, tm, tw).r
+           + tS * peauTri(peauR2, tq, qw).r + tG * peauTri(peauR3, tq, qw).r;
+  float trMoy = dot(vec4(tE, tI, tS, tG), texMoyR);
+  // reflet : plus fort là où la peau est plus lisse que la moyenne de sa texture
+  float tReflet = clamp(mix(1.0, (1.0 - tr) / max(1.0 - trMoy, 0.05), texRugosite), 0.2, 2.5);
+  vec2 tdh = (tE * peauPente(peauN0, tm, tw, dmx, dmy) + tI * peauPente(peauN1, tm, tw, dmx, dmy)
+            + tS * peauPente(peauN2, tq, qw, dqx, dqy) + tG * peauPente(peauN3, tq, qw, dqx, dqy))
+             * texPente * texRelief;
+"""
+
+
+def fs_impl(nb_lumieres, textures=False):
     """Code de l'éclairage de peau pour `nb_lumieres` lumières directionnelles (VTK nomme
     leurs uniformes lightColor{i} et lightDirectionVC{i})."""
-    lignes = ["""  {
+    lignes = ["""  {""" + (FS_TEX if textures else """
+  float tReflet = 1.0;
+  float tF = 0.0;
+  vec2 tdh = vec2(0.0);
+  float texRelief = 0.0;""") + """
   vec3 N = normalVCVSOutput;
   vec3 V = (cameraParallel == 1) ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);
   vec3 dpdx = dFdx(vertexVC.xyz);
   vec3 dpdy = dFdy(vertexVC.xyz);
   float pixel = max(length(dpdx), length(dpdy));
-  float hb = peauRelief * detailVSOutput * peauHauteur(posMCVSOutput, pixel);
-  float dhx = dFdx(hb);
-  float dhy = dFdy(hb);
+  // micro-relief procédural, réduit là où les textures donnent déjà le relief
+  float hb = peauRelief * detailVSOutput * peauHauteur(posMCVSOutput, pixel)
+           * (1.0 - 0.7 * clamp(texRelief, 0.0, 1.0) * tF);
+  float dhx = dFdx(hb) + tdh.x;
+  float dhy = dFdy(hb) + tdh.y;
   vec3 r1 = cross(dpdy, N);
   vec3 r2 = cross(N, dpdx);
   float det = dot(dpdx, r1);
@@ -259,7 +445,7 @@ def fs_impl(nb_lumieres):
   float p1 = specularPower * (1.0 + 3.0 * humide);
   float p2 = max(specularPower * 0.22, 2.0);
   float f0 = mix(0.028, 0.04, humide);
-  float gain = 1.0 + 1.4 * humide;"""]
+  float gain = (1.0 + 1.4 * humide) * tReflet;"""]
     for i in range(nb_lumieres):
         lignes.append(f"""  {{
     vec3 L = -lightDirectionVC{i};

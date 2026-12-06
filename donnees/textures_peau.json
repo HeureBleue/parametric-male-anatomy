@@ -1,0 +1,17 @@
+{
+  "_aide": [
+    "Textures de peau (Rendu › Matériau › Textures de peau). Chemins relatifs à la racine du programme.",
+    "« zones » : dans l'ordre peau extérieure, feuillet interne du prépuce, peau du sac, gland ; chaque dossier contient les « cartes ».",
+    "« echelle_cm » : côté d'une répétition de texture sur la peau (cm) ; « pente » : relief maximal tiré des normales (pente, sans unité).",
+    "« carnations » : un sous-dossier par palette, avec une carte de couleur par zone (gland compris) ; « palettes » : couleur cible de chaque zone par palette (CSV). Le relief et la rugosité sont communs à toutes les palettes.",
+    "« rayon_cm » : rayon du cylindre de référence sur lequel la peau de la verge est dépliée (coordonnées matérielles)."
+  ],
+  "dossier": "textures/etude_peau_02",
+  "carnations": "carnations",
+  "palettes": "palettes.csv",
+  "zones": ["peau_exterieure", "feuillet_interne", "peau_scrotale", "gland"],
+  "cartes": {"couleur": "albedo.png", "rugosite": "rugosite.png", "normale": "normale_opengl.png"},
+  "echelle_cm": 2.5,
+  "pente": 0.75,
+  "rayon_cm": 2.0
+}

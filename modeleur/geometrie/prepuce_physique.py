@@ -755,8 +755,20 @@ def corriger_contact_distal(P, quads, X, debut, corps):
         candidates = cellules[np.isin(cellules, deplaces).any(axis=1)]
 
 
-def ajouter(piece, P, quads, muq, region_prepuce):
-    """Ajoute le manchon à la pièce : attributs repris du sommet du corps le plus proche."""
+def coordonnees_materielles(X, phi):
+    """Coordonnées matérielles des sommets de `maillage` (même ordre) : abscisse le long de la
+    peau au repos (cm, comptée comme l'attribut « axial » du corps depuis la base du manchon)
+    et angle autour de l'axe (comme l'attribut « angle »). Un point de peau les garde quand le
+    prépuce glisse : les textures de peau le suivent (rendu/peau.py)."""
+    nt, nphi, _ = X.shape
+    s_face = float(np.mean(X[0, :, 2])) + PAS_RANGEE * np.arange(nt)
+    s = np.concatenate([s_face, s_face[::-1]])                  # face épithéliale, face profonde
+    return np.repeat(s, nphi), np.tile(np.asarray(phi, dtype=float), 2 * nt)
+
+
+def ajouter(piece, P, quads, muq, region_prepuce, materielles=None):
+    """Ajoute le manchon à la pièce : attributs repris du sommet du corps le plus proche.
+    `materielles` : (abscisse, angle) de coordonnees_materielles ; le corps n'en a pas (NaN)."""
     from scipy.spatial import cKDTree
     from .maillage import aire_volume
     n0 = len(piece.points)
@@ -768,6 +780,9 @@ def ajouter(piece, P, quads, muq, region_prepuce):
     if "poids_gland" in att:
         att["poids_gland"][n0:] = 0.0
     att["muqueuse"] = np.concatenate([piece.attributs.get("muqueuse", np.zeros(n0)), muq])
+    if materielles is not None:
+        for cle, v in zip(("materiel_s", "materiel_phi"), materielles):
+            att[cle] = np.concatenate([piece.attributs.get(cle, np.full(n0, np.nan)), v])
     # orientation : volume positif
     from .maillage import Piece
     essai = Piece("manchon", P, quads, np.zeros((0, 3), dtype=np.int64))

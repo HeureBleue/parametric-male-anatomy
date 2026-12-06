@@ -33,7 +33,8 @@ def transition(x):
     milieu = (x > 0.0) & (x < 1.0)
     # on n'évalue les exponentielles que sur la zone de transition (souvent étroite)
     xm = x[milieu]
-    with np.errstate(under="ignore"):
+    # xm sous-normal : 1/xm déborde, exp(-inf) = 0, résultat exact
+    with np.errstate(under="ignore", over="ignore"):
         fa = np.exp(-1.0 / xm)
         fb = np.exp(-1.0 / (1.0 - xm))
     out[milieu] = fa / (fa + fb)

@@ -23,3 +23,12 @@ tolérance d'accord (0,05 rad) ; pas de différence visible attendue.
 
 Piste : traiter la cause (le sac qui cède passe après passe), par exemple une forme de départ du
 sac qui ne suit pas la verge à chaque passe, ou une résolution conjointe tige + sac.
+
+## Textures de peau : suites possibles
+
+- Le gland est lu sur sa surface en place : son grain se dilate un peu quand l'érection change
+  (la peau de la verge, elle, est dépliée et ne glisse pas).
+- Liseré fin de stries à la jonction verge–sac, là où le cylindre déplié de la verge se resserre
+  vers la racine ; peu visible avec les vraies textures.
+- Rendu à 0 % (verge au repos) non comparé en détail : le damier a été vérifié en érection,
+  prépuce rétracté / au repos / avancé.
