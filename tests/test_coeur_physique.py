@@ -96,3 +96,19 @@ def test_peau_unique_verge_et_sac():
     assert np.isfinite(piece.points).all()
     base, tige = etire[-1]
     assert base < tige - 0.08
+
+
+def test_reproductible():
+    """Mêmes réglages, même résultat au point près (sommes du cœur en virgule fixe)."""
+    from modeleur.geometrie import peau_unique, scrotum
+    p = Parametres()
+    p.scrotum.coeur = True
+    vus = []
+    for _ in range(2):
+        peau_unique._CACHE.clear()
+        scrotum._CACHE.clear()
+        vus.append(construire_modele(p).pieces["verge"].points.copy())
+    peau_unique._CACHE.clear()
+    scrotum._CACHE.clear()
+    assert vus[0].shape == vus[1].shape
+    assert np.array_equal(vus[0], vus[1])

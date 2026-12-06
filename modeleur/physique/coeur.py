@@ -48,6 +48,35 @@ def appareil():
 
 
 # =========================================================================== noyaux
+# Les sommes faites par plusieurs fils (ressorts, réactions, aires) passent par des entiers
+# 64 bits en virgule fixe : l'addition entière ne dépend pas de l'ordre, le calcul est le même
+# d'un lancement à l'autre (une somme de flottants par atomiques, non).
+ECHELLE_FIXE = wp.constant(4294967296.0)     # 2³² : pas de 2,3·10⁻¹⁰ cm
+
+
+@wp.func
+def _fixe(v: float) -> wp.int64:
+    return wp.int64(wp.round(v * ECHELLE_FIXE))
+
+
+@wp.func
+def _ajouter(acc: wp.array2d(dtype=wp.int64), i: int, v: wp.vec3):
+    wp.atomic_add(acc, i, 0, _fixe(v[0]))
+    wp.atomic_add(acc, i, 1, _fixe(v[1]))
+    wp.atomic_add(acc, i, 2, _fixe(v[2]))
+
+
+@wp.func
+def _prendre(acc: wp.array2d(dtype=wp.int64), i: int) -> wp.vec3:
+    """Lit la somme et remet l'accumulateur à zéro."""
+    v = wp.vec3(float(acc[i, 0]) / ECHELLE_FIXE, float(acc[i, 1]) / ECHELLE_FIXE,
+                float(acc[i, 2]) / ECHELLE_FIXE)
+    acc[i, 0] = wp.int64(0)
+    acc[i, 1] = wp.int64(0)
+    acc[i, 2] = wp.int64(0)
+    return v
+
+
 @wp.kernel
 def _predire(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
              g_rel: wp.array(dtype=float), g: wp.vec3, amorti: float, dt: float,
@@ -65,7 +94,7 @@ def _predire(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), w: wp.array
 def _ressorts(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
               a: wp.array(dtype=int), b: wp.array(dtype=int), l0: wp.array(dtype=float),
               k_t: wp.array(dtype=float), k_c: wp.array(dtype=float), dt: float,
-              delta: wp.array(dtype=wp.vec3)):
+              delta: wp.array2d(dtype=wp.int64)):
     e = wp.tid()
     i = a[e]
     j = b[e]
@@ -86,8 +115,8 @@ def _ressorts(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
         return
     dl = -C / (ws + 1.0 / (k * dt * dt))
     n = d / L
-    wp.atomic_add(delta, i, n * (wi * dl))
-    wp.atomic_add(delta, j, n * (-wj * dl))
+    _ajouter(delta, i, n * (wi * dl))
+    _ajouter(delta, j, n * (-wj * dl))
 
 
 @wp.kernel
@@ -129,12 +158,24 @@ def _appliquer(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
 
 
 @wp.kernel
+def _appliquer_fixe(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+                    delta: wp.array2d(dtype=wp.int64), inv_diviseur: float, pas_max: float):
+    i = wp.tid()
+    d = _prendre(delta, i) * inv_diviseur
+    if w[i] > 0.0:
+        n = wp.length(d)
+        if n > pas_max:
+            d = d * (pas_max / n)
+        x[i] = x[i] + d
+
+
+@wp.kernel
 def _contact_corps(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
                    c: wp.array(dtype=wp.vec3), rot: wp.array(dtype=wp.mat33),
                    demi: wp.array(dtype=wp.vec3), inv_masse_corps: wp.array(dtype=float),
                    ancre: wp.array(dtype=wp.vec3), pole: wp.array(dtype=wp.vec3),
                    rayon_cordon: float, marge: float, cordon_actif: wp.array(dtype=float),
-                   delta_corps: wp.array(dtype=wp.vec3)):
+                   delta_corps: wp.array2d(dtype=wp.int64)):
     """Peau hors des ellipsoïdes (épaissis de `marge`) et hors des cordons ; réaction sur le corps."""
     i = wp.tid()
     wi = w[i]
@@ -154,7 +195,7 @@ def _contact_corps(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
             wb = inv_masse_corps[k]
             part = wi / (wi + wb)
             p = p + d * part
-            wp.atomic_add(delta_corps, k, d * (part - 1.0))
+            _ajouter(delta_corps, k, d * (part - 1.0))
         # cordon : capsule entre l'anneau inguinal et le pôle supérieur
         if rayon_cordon > 0.0 and cordon_actif[i] > 0.0:
             a0 = ancre[k]
@@ -326,7 +367,7 @@ def _vitesses(x: wp.array(dtype=wp.vec3), x_avant: wp.array(dtype=wp.vec3),
 def _corps_obstacle(c: wp.array(dtype=wp.vec3), rot: wp.array(dtype=wp.mat33),
                     demi: wp.array(dtype=wp.vec3), directions: wp.array(dtype=wp.vec3),
                     maillage: wp.uint64, portee: float, marge: float,
-                    delta_obst: wp.array(dtype=wp.vec3), compte_obst: wp.array(dtype=float)):
+                    delta_obst: wp.array2d(dtype=wp.int64), compte_obst: wp.array(dtype=float)):
     """Points répartis sur chaque ellipsoïde : ceux qui entrent dans l'obstacle le repoussent."""
     k, m = wp.tid()
     p = c[k] + rot[k] * wp.cw_mul(demi[k], directions[m])
@@ -338,22 +379,21 @@ def _corps_obstacle(c: wp.array(dtype=wp.vec3), rot: wp.array(dtype=wp.mat33),
     L = wp.length(h)
     dist = L * q.sign
     if dist < marge and L > 1.0e-6:
-        wp.atomic_add(delta_obst, k, h * (q.sign / L) * (marge - dist))
+        _ajouter(delta_obst, k, h * (q.sign / L) * (marge - dist))
         wp.atomic_add(compte_obst, k, 1.0)
 
 
 @wp.kernel
 def _corps(c: wp.array(dtype=wp.vec3), vc: wp.array(dtype=wp.vec3),
-           delta_corps: wp.array(dtype=wp.vec3), ancre: wp.array(dtype=wp.vec3),
+           delta_corps: wp.array2d(dtype=wp.int64), ancre: wp.array(dtype=wp.vec3),
            pole: wp.array(dtype=wp.vec3), l_cordon: wp.array(dtype=float),
            cote: wp.array(dtype=float), septum: float, rayon: wp.array(dtype=float),
-           g: wp.vec3, amorti: float, dt: float, delta_obst: wp.array(dtype=wp.vec3),
+           g: wp.vec3, amorti: float, dt: float, delta_obst: wp.array2d(dtype=wp.int64),
            compte_obst: wp.array(dtype=float), vmax: wp.array(dtype=float)):
     k = wp.tid()
     v = (vc[k] + g * dt) * amorti
     p0 = c[k]
-    p = p0 + v * dt + delta_corps[k]
-    delta_corps[k] = wp.vec3(0.0, 0.0, 0.0)
+    p = p0 + v * dt + _prendre(delta_corps, k)
     # cordon : longueur maximale entre l'anneau et le pôle supérieur
     d = p + pole[k] - ancre[k]
     L = wp.length(d)
@@ -364,9 +404,9 @@ def _corps(c: wp.array(dtype=wp.vec3), vc: wp.array(dtype=wp.vec3),
     if e > 0.0:
         p = p + wp.vec3(cote[k] * e, 0.0, 0.0)
     # obstacle (pubis, verge, cuisses) : moyenne des pénétrations des points de sa surface
+    d_obst = _prendre(delta_obst, k)
     if compte_obst[k] > 0.0:
-        p = p + delta_obst[k] * (0.6 / compte_obst[k])
-    delta_obst[k] = wp.vec3(0.0, 0.0, 0.0)
+        p = p + d_obst * (0.6 / compte_obst[k])
     compte_obst[k] = 0.0
     c[k] = p
     vc[k] = (p - p0) / dt
@@ -375,33 +415,33 @@ def _corps(c: wp.array(dtype=wp.vec3), vc: wp.array(dtype=wp.vec3),
 
 @wp.kernel
 def _aires(x: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.vec3i), origine: wp.vec3,
-           nA: wp.array(dtype=wp.vec3), volume: wp.array(dtype=float)):
+           nA: wp.array2d(dtype=wp.int64), volume: wp.array(dtype=wp.int64)):
     """Vecteur aire de chaque sommet (somme des tiers d'aire orientée de ses triangles) et volume."""
     t = wp.tid()
     i = tri[t][0]
     j = tri[t][1]
     k = tri[t][2]
     c = wp.cross(x[j] - x[i], x[k] - x[i]) / 6.0
-    wp.atomic_add(nA, i, c)
-    wp.atomic_add(nA, j, c)
-    wp.atomic_add(nA, k, c)
-    wp.atomic_add(volume, 0, wp.dot(x[i] - origine, wp.cross(x[j] - origine, x[k] - origine)) / 6.0)
+    _ajouter(nA, i, c)
+    _ajouter(nA, j, c)
+    _ajouter(nA, k, c)
+    wp.atomic_add(volume, 0, _fixe(wp.dot(x[i] - origine, wp.cross(x[j] - origine, x[k] - origine)) / 6.0))
 
 
 @wp.kernel
-def _pression(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), nA: wp.array(dtype=wp.vec3),
+def _pression(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), nA: wp.array2d(dtype=wp.int64),
               poids: wp.array(dtype=float), p0: float, gamma: float, bas: wp.vec3, origine: wp.vec3,
               dt: float, pas_max: float):
     """Contenu du sac : pression p0 + γ·profondeur (plus lourd en bas), le long de la normale."""
     i = wp.tid()
+    aire = _prendre(nA, i)
     if w[i] > 0.0:
         p = wp.max(p0 + gamma * wp.dot(x[i] - origine, bas), 0.0) * poids[i]
-        d = nA[i] * (p * w[i] * dt * dt)
+        d = aire * (p * w[i] * dt * dt)
         n = wp.length(d)
         if n > pas_max:
             d = d * (pas_max / n)
         x[i] = x[i] + d
-    nA[i] = wp.vec3(0.0, 0.0, 0.0)
 
 
 @wp.kernel
@@ -459,6 +499,7 @@ class Coeur:
         self.x_avant = wp.zeros(self.n, dtype=wp.vec3, device=self.dev)
         self.v = wp.zeros(self.n, dtype=wp.vec3, device=self.dev)
         self.delta = wp.zeros(self.n, dtype=wp.vec3, device=self.dev)
+        self.delta_fixe = wp.zeros((self.n, 3), dtype=wp.int64, device=self.dev)
         self.w = f(inv_masse)
         self.g_rel = f(np.ones(self.n) if pesanteur_relative is None else pesanteur_relative)
         self.g = wp.vec3(*[float(t) for t in pesanteur])
@@ -518,8 +559,8 @@ class Coeur:
         self.pression = dict(
             tri=wp.array(T, dtype=wp.vec3i, device=self.dev), origine=wp.vec3(*o.tolist()),
             bas=wp.vec3(*bas.tolist()), gamma=float(gamma), cible=V * float(part_volume), p0=0.0,
-            nA=wp.zeros(self.n, dtype=wp.vec3, device=self.dev),
-            volume=wp.zeros(1, dtype=float, device=self.dev),
+            nA=wp.zeros((self.n, 3), dtype=wp.int64, device=self.dev),
+            volume=wp.zeros(1, dtype=wp.int64, device=self.dev),
             poids=self._f(np.ones(self.n) if poids is None else poids), depart=V,
             gain=400.0, p_max=4.0e4, dernier=V)
 
@@ -533,8 +574,8 @@ class Coeur:
             rot=f(rotations, wp.mat33), demi=f(demi_axes, wp.vec3), inv_m=f(1.0 / np.asarray(masses)),
             ancre=f(ancres, wp.vec3), pole=f(poles, wp.vec3), l=f(longueurs_cordon),
             cote=f(np.sign(np.asarray(centres)[:, 0])), rayon=f(np.min(demi_axes, axis=1)),
-            delta=wp.zeros(nb, dtype=wp.vec3, device=self.dev),
-            delta_obst=wp.zeros(nb, dtype=wp.vec3, device=self.dev),
+            delta=wp.zeros((nb, 3), dtype=wp.int64, device=self.dev),
+            delta_obst=wp.zeros((nb, 3), dtype=wp.int64, device=self.dev),
             compte_obst=wp.zeros(nb, dtype=float, device=self.dev),
             directions=f(_sphere(96), wp.vec3),
             cordon_actif=f(np.ones(self.n) if cordon_actif is None else cordon_actif), marge_obstacle=float(marge_obstacle),
@@ -596,9 +637,9 @@ class Coeur:
                                          self.x_avant, self.delta], device=dev)
             if self.ressorts:
                 a, b, l0, kt, kc, ne = self.ressorts
-                wp.launch(_ressorts, ne, [self.x, self.w, a, b, l0, kt, kc, dt, self.delta], device=dev)
-                wp.launch(_appliquer, self.n, [self.x, self.w, self.delta, 1.0 / self.diviseur, pas_max],
-                          device=dev)
+                wp.launch(_ressorts, ne, [self.x, self.w, a, b, l0, kt, kc, dt, self.delta_fixe], device=dev)
+                wp.launch(_appliquer_fixe, self.n, [self.x, self.w, self.delta_fixe, 1.0 / self.diviseur,
+                                                    pas_max], device=dev)
             if self.raides:
                 a, b, l0, comp, couleurs, passes = self.raides
                 for _ in range(passes):
@@ -611,7 +652,7 @@ class Coeur:
                 wp.launch(_pression, self.n, [self.x, self.w, q["nA"], q["poids"], q["p0"], q["gamma"], q["bas"],
                                               q["origine"], dt, pas_max], device=dev)
                 if fait % 20 == 0:                          # p0 asservi au volume cible
-                    V = float(q["volume"].numpy()[0])
+                    V = float(q["volume"].numpy()[0]) / 4294967296.0
                     q["p0"] = float(np.clip(q["p0"] + q["gain"] * (q["cible"] - V) / q["cible"], -q["p_max"], q["p_max"]))
                     q["dernier"] = V
             if self.soi:
