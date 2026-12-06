@@ -52,7 +52,10 @@ def appareil():
 # 64 bits en virgule fixe : l'addition entière ne dépend pas de l'ordre, le calcul est le même
 # d'un lancement à l'autre (une somme de flottants par atomiques, non).
 ECHELLE_FIXE = wp.constant(4294967296.0)
-DEMARRAGE = 100        # premiers pas sans vitesse gardée (résolution des pénétrations de départ)     # 2³² : pas de 2,3·10⁻¹⁰ cm
+DEMARRAGE = 100        # premiers pas sans vitesse gardée (résolution des pénétrations de départ)
+FORME = 0.01           # cm sur `controle` pas : en dessous, la forme est arrêtée (0 : critère coupé)
+QUANTILE_FORME = 0.999 # part des points prise en compte (quelques points agités n'empêchent rien)
+VOLUME_JUSTE = 0.02    # écart relatif au volume cible toléré pour s'arrêter sur la forme     # 2³² : pas de 2,3·10⁻¹⁰ cm
 
 
 @wp.func
@@ -625,10 +628,16 @@ class Coeur:
 
     # ---------------------------------------------------------------- résolution
     def resoudre(self, pas=2000, dt=1.0 / 600.0, amorti=0.985, seuil=0.02, controle=100,
-                 pas_max=0.05, suivi=None, demarrage=None):
-        """Avance jusqu'à ce que la vitesse maximale (cm/s) passe sous `seuil`, au plus `pas` pas.
+                 pas_max=0.05, suivi=None, demarrage=None, forme=None):
+        """Avance jusqu'à ce que la vitesse maximale (cm/s) passe sous `seuil`, ou que la forme ne
+        bouge plus (presque tous les points, QUANTILE_FORME, ont bougé de moins de `forme` cm sur
+        les `controle` derniers pas ; FORME par défaut, 0 : jamais), au plus `pas` pas.
         Renvoie (positions, centres des corps ou None, nombre de pas, vitesse maximale)."""
         dev = self.dev
+        forme = FORME if forme is None else forme
+        libres = self.w.numpy() > 0.0
+        avant = None
+        self.journal = []                     # (pas, vitesse maximale, mouvement de la forme)
         vmax = np.inf
         fait = 0
         maillage = self.obstacle[0] if self.obstacle else wp.uint64(0)
@@ -698,13 +707,31 @@ class Coeur:
                     suivi(fait, vmax)
                 if not np.isfinite(vmax):
                     raise FloatingPointError("cœur physique : simulation divergente")
-                if vmax < seuil:
+                X_c = self.x.numpy()
+                mouvement = np.inf
+                if avant is not None and libres.any():
+                    d = np.linalg.norm(X_c[libres] - avant[libres], axis=1)
+                    mouvement = float(np.quantile(d, QUANTILE_FORME))
+                    if self.corps:
+                        c = self.corps["c"].numpy()
+                        mouvement = max(mouvement, float(np.linalg.norm(c - avant_c, axis=1).max()))
+                avant = X_c
+                if self.corps:
+                    avant_c = self.corps["c"].numpy()
+                self.journal.append((fait, vmax, mouvement))
+                if vmax < seuil or (mouvement < forme and self._volume_juste()):
                     break
         X = self.x.numpy().astype(np.float64)
         if not np.isfinite(X).all():
             raise FloatingPointError("cœur physique : simulation divergente")
         C = self.corps["c"].numpy().astype(np.float64) if self.corps else None
         return X, C, fait, vmax
+
+    def _volume_juste(self):
+        """Le volume du sac est-il à sa cible (la pression est asservie, la forme peut sembler
+        figée avant) ?"""
+        q = self.pression
+        return not q or abs(q["dernier"] - q["cible"]) < VOLUME_JUSTE * q["cible"]
 
 
 # =========================================================================== assemblage
