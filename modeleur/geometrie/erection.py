@@ -315,7 +315,7 @@ def appliquer_erection(p, sac=None, contact3d=None, pesanteur=None, depart=None)
         zc = 0.55 * az_s + sc.avancee
         obstacle = (yc / 100.0, zc / 100.0, (1.05 + 0.2 * sc.relachement) * ay_s / 100.0, az_s / 100.0)
     # courbures au repos : à 100 %, pesanteur et contact sont équilibrés sur l'axe des paramètres
-    m_1, EI_1, k0_1, _ = proprietes(p, m1, h1, E_RIGIDE, K_LIGAMENT + K_RACINE)
+    m_1, EI_1, k0_1, kmax_1 = proprietes(p, m1, h1, E_RIGIDE, K_LIGAMENT + K_RACINE)
     c1 = np.concatenate([[k0_1], EI_1[1:] / h1[1:]])
     rayons1 = _sections(p, m1, ventral=True)[0] / 100.0
     u_repos1 = u1 + _externe(u1, h1, m_1, obstacle, rayons1)[1] / c1
@@ -323,7 +323,15 @@ def appliquer_erection(p, sac=None, contact3d=None, pesanteur=None, depart=None)
     m_e, EI_e, k0_e, kmax_e = proprietes(q, me, he, E_e, K_LIGAMENT + K_RACINE * rig)
     u_repos = lock * u_repos1
     rayons = _sections(q, me, ventral=True)[0] / 100.0     # face ventrale tournée vers le sac
-    u = _poutre(he, m_e, EI_e, k0_e, u_repos, kmax_e, sac if sac is not None else obstacle, rayons)
+    appui = sac if sac is not None else obstacle
+    u = _poutre(he, m_e, EI_e, k0_e, u_repos, kmax_e, appui, rayons)
+    # Référence : la même poutre à 100 %, contre les mêmes appuis. Le profil rendu est celui des
+    # paramètres plus l'écart de la poutre à cette référence : exactement celui des paramètres
+    # en approchant 100 % (u_repos1 n'équilibre la forme qu'avec l'appui estimé). La correction
+    # suit le verrou de la paroi, comme la courbure de repos (u_repos) : au repos, c'est la
+    # pesanteur qui fait la forme, la poutre seule compte.
+    th_ref = np.cumsum(_poutre(h1, m_1, EI_1, k0_1, u_repos1, kmax_1, appui, rayons1))
+    psi_ref = 0.0
     psi = None
     increments = None
     if contact3d is not None:
@@ -337,8 +345,16 @@ def appliquer_erection(p, sac=None, contact3d=None, pesanteur=None, depart=None)
                                contact3d, soude, u0=u if depart is None else depart[0],
                                q0=None if depart is None else depart[1])
         psi = np.cumsum(q_lacet)
+        hk1 = h1 * kmax_1
+        hk1[0] = np.inf
+        u_r, q_r = equilibre(h1, m_1, c1, u_repos1, hk1, _sections(p, m1)[1] / 100.0, rayons1, g3,
+                             contact3d, rampe(np.cumsum(h1) - 0.5 * h1, S_SOUDURE, S_SOUDURE + 0.01),
+                             u0=u_repos1)
+        th_ref, psi_ref = np.cumsum(u_r), np.cumsum(q_r)
         increments = (u, q_lacet)
     th = np.cumsum(u)
+    th_ref = th1 + lock * (th_ref - th1)
+    psi_ref = lock * psi_ref
     # Le profil des paramètres (raccord d'élévation compris) plus l'écart de la poutre à son
     # équilibre de 100 % ; l'écart s'installe sur une longueur de raccord au moins égale à
     # 1,6 rayon de base : le coude à la racine reste plus large que la section.
@@ -349,7 +365,7 @@ def appliquer_erection(p, sac=None, contact3d=None, pesanteur=None, depart=None)
     k_lim = 0.85 / np.maximum(np.maximum(hv_, a_), 0.3)       # 1/cm
     s_rac = 0.6                # la poutre respecte déjà la courbure limite : raccord court
     for _ in range(6):        # raccord allongé tant que le coude reste plus serré que la section
-        ecart = np.interp(s_prof, me, th - th1) * rampe(s_prof, 0.0, s_rac)
+        ecart = np.interp(s_prof, me, th - th_ref) * rampe(s_prof, 0.0, s_rac)
         t_prof = t_ref + ecart
         if np.all(np.abs(np.gradient(t_prof, s_prof)) <= k_lim):
             break
@@ -358,7 +374,7 @@ def appliquer_erection(p, sac=None, contact3d=None, pesanteur=None, depart=None)
     po.courbure_laterale *= lock
     q._tangage = (s_prof, t_prof)
     if psi is not None:
-        q._lacet = (s_prof, np.interp(s_prof, me, psi) * rampe(s_prof, 0.0, s_rac))
+        q._lacet = (s_prof, np.interp(s_prof, me, psi - psi_ref) * rampe(s_prof, 0.0, s_rac))
     etat = EtatErection(taux, P, Ps, float(rig), lock,
                         echelles={"sections": s_r.tolist(), "longueurs": s_a.tolist(), "gland": s_g},
                         profil=(s_prof, t_prof))
