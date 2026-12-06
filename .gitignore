@@ -40,6 +40,9 @@ desktop.ini
 # fichiers personnels : jamais publiés
 prereglages/J.json
 prereglages/modele.json
+prereglages/W.json
+ref/
+config.ini.lock
 schema/
 docs/comparaisons/
 docs/*.pdf
