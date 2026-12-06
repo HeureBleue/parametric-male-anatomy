@@ -358,8 +358,12 @@ in vec3 zonesVSOutput;
 vec3 peauPoids(vec3 dmx, vec3 dmy)
 {
   vec3 nm = cross(dmx, dmy);
-  vec3 tw = pow(abs(nm) / max(length(nm), 1e-12), vec3(4.0));
-  return tw / (tw.x + tw.y + tw.z + 1e-6);
+  float l = length(nm);
+  // coordonnées écrasées (surface sans étendue dans l'espace matériel) : trois plans à parts égales
+  if (!(l > 1e-3 * length(dmx) * length(dmy) + 1e-20))
+    return vec3(1.0 / 3.0);
+  vec3 tw = pow(abs(nm) / l, vec3(4.0));
+  return tw / (tw.x + tw.y + tw.z);
 }
 vec4 peauTri(sampler2D t, vec3 m, vec3 w)
 {
@@ -381,7 +385,7 @@ vec2 peauPente(sampler2D t, vec3 m, vec3 w, vec3 dmx, vec3 dmy)
 """
 
 FS_TEX = """
-  // textures de peau : trois zones, projection sur trois plans des coordonnées matérielles
+  // textures de peau : quatre zones, projection sur trois plans des coordonnées matérielles
   float tG = 1.0 - clamp(zonesVSOutput.z, 0.0, 1.0);
   float tI = clamp(zonesVSOutput.x, 0.0, 1.0) * (1.0 - tG);
   float tS = clamp(zonesVSOutput.y, 0.0, 1.0) * max(1.0 - tI - tG, 0.0);
@@ -396,18 +400,26 @@ FS_TEX = """
   vec3 dqy = dFdy(sacVSOutput);
   vec3 qw = peauPoids(dqx, dqy);
   vec3 tq = sacVSOutput / texEchelle;
-  vec3 tc = tE * peauTri(peauC0, tm, tw).rgb / texMoyC0 + tI * peauTri(peauC1, tm, tw).rgb / texMoyC1
-          + tS * peauTri(peauC2, tq, qw).rgb / texMoyC2 + tG * peauTri(peauC3, tq, qw).rgb / texMoyC3;
-  vec3 teinte = mix(vec3(1.0), tc, texCouleur);
+  // Fondre deux grains indépendants (zones, plans de projection) en fait la moyenne et efface
+  // le contraste : on fond les écarts à la moyenne, divisés par la norme des poids, ce qui
+  // garde le même contraste partout (bande lisse et claire sinon à la jonction verge-sac).
+  float km = 1.0 / sqrt(max(dot(tw, tw), 0.33));
+  float kq = 1.0 / sqrt(max(dot(qw, qw), 0.33));
+  vec4 zp = vec4(tE * km, tI * km, tS * kq, tG * kq) / sqrt(max(tE * tE + tI * tI + tS * tS + tG * tG, 0.25));
+  vec3 tc = vec3(1.0) + zp.x * (peauTri(peauC0, tm, tw).rgb / texMoyC0 - 1.0)
+                      + zp.y * (peauTri(peauC1, tm, tw).rgb / texMoyC1 - 1.0)
+                      + zp.z * (peauTri(peauC2, tq, qw).rgb / texMoyC2 - 1.0)
+                      + zp.w * (peauTri(peauC3, tq, qw).rgb / texMoyC3 - 1.0);
+  vec3 teinte = max(mix(vec3(1.0), tc, texCouleur), vec3(0.0));
   diffuseColor *= teinte;
   ambientColor *= teinte;
-  float tr = tE * peauTri(peauR0, tm, tw).r + tI * peauTri(peauR1, tm, tw).r
-           + tS * peauTri(peauR2, tq, qw).r + tG * peauTri(peauR3, tq, qw).r;
   float trMoy = dot(vec4(tE, tI, tS, tG), texMoyR);
+  float tr = trMoy + zp.x * (peauTri(peauR0, tm, tw).r - texMoyR.x) + zp.y * (peauTri(peauR1, tm, tw).r - texMoyR.y)
+                   + zp.z * (peauTri(peauR2, tq, qw).r - texMoyR.z) + zp.w * (peauTri(peauR3, tq, qw).r - texMoyR.w);
   // reflet : plus fort là où la peau est plus lisse que la moyenne de sa texture
   float tReflet = clamp(mix(1.0, (1.0 - tr) / max(1.0 - trMoy, 0.05), texRugosite), 0.2, 2.5);
-  vec2 tdh = (tE * peauPente(peauN0, tm, tw, dmx, dmy) + tI * peauPente(peauN1, tm, tw, dmx, dmy)
-            + tS * peauPente(peauN2, tq, qw, dqx, dqy) + tG * peauPente(peauN3, tq, qw, dqx, dqy))
+  vec2 tdh = (zp.x * peauPente(peauN0, tm, tw, dmx, dmy) + zp.y * peauPente(peauN1, tm, tw, dmx, dmy)
+            + zp.z * peauPente(peauN2, tq, qw, dqx, dqy) + zp.w * peauPente(peauN3, tq, qw, dqx, dqy))
              * texPente * texRelief;
 """
 
