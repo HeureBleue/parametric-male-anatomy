@@ -51,7 +51,8 @@ def appareil():
 # Les sommes faites par plusieurs fils (ressorts, réactions, aires) passent par des entiers
 # 64 bits en virgule fixe : l'addition entière ne dépend pas de l'ordre, le calcul est le même
 # d'un lancement à l'autre (une somme de flottants par atomiques, non).
-ECHELLE_FIXE = wp.constant(4294967296.0)     # 2³² : pas de 2,3·10⁻¹⁰ cm
+ECHELLE_FIXE = wp.constant(4294967296.0)
+DEMARRAGE = 100        # premiers pas sans vitesse gardée (résolution des pénétrations de départ)     # 2³² : pas de 2,3·10⁻¹⁰ cm
 
 
 @wp.func
@@ -624,7 +625,7 @@ class Coeur:
 
     # ---------------------------------------------------------------- résolution
     def resoudre(self, pas=2000, dt=1.0 / 600.0, amorti=0.985, seuil=0.02, controle=100,
-                 pas_max=0.05, suivi=None):
+                 pas_max=0.05, suivi=None, demarrage=None):
         """Avance jusqu'à ce que la vitesse maximale (cm/s) passe sous `seuil`, au plus `pas` pas.
         Renvoie (positions, centres des corps ou None, nombre de pas, vitesse maximale)."""
         dev = self.dev
@@ -633,7 +634,10 @@ class Coeur:
         maillage = self.obstacle[0] if self.obstacle else wp.uint64(0)
         portee = self.obstacle[1] if self.obstacle else 0.0
         for fait in range(1, pas + 1):
-            wp.launch(_predire, self.n, [self.x, self.v, self.w, self.g_rel, self.g, amorti, dt,
+            # démarrage sans élan : les pénétrations de la forme de départ se résolvent sans
+            # lancer la peau (sinon elle s'envole, retombe et les feuillets se croisent)
+            am = 0.0 if fait <= (DEMARRAGE if demarrage is None else demarrage) else amorti
+            wp.launch(_predire, self.n, [self.x, self.v, self.w, self.g_rel, self.g, am, dt,
                                          self.x_avant, self.delta], device=dev)
             if self.ressorts:
                 a, b, l0, kt, kc, ne = self.ressorts
