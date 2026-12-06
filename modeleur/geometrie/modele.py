@@ -87,7 +87,7 @@ def construire_modele(p, apercu=False) -> Modele:
             if coeur:
                 try:
                     from ..physique.sac import resimuler
-                    resimuler(nappe, rv, p)
+                    resimuler(nappe, rv, p, chaud=vars(etat).pop("_poche_coeur", None))
                     rv.infos["coeur_tige"] = getattr(etat, "coeur", None)
                 except (ImportError, FloatingPointError, RuntimeError) as erreur:
                     rv.remarques.append(tr("Cœur physique indisponible, ancien scrotum affiché. {erreur}",
@@ -164,6 +164,8 @@ def _coupler_coeur(p0, p, etat):
     from .scrotum import Paroi
     g = pesanteur(p0.posture)
     passes = []
+    poche = None                       # poche de la passe précédente : départ à chaud du sac
+    omega, residu = 0.5, None          # sous-relaxation dynamique
     nb = PASSES_COEUR[int(np.clip(p0.scrotum.qualite, 0, 2))]
     for k in range(nb):
         suivi.signaler(passe=k + 1, passes=nb, ecart=passes[-1] if passes else None)
@@ -172,7 +174,8 @@ def _coupler_coeur(p0, p, etat):
         q = p.copie()
         q.scrotum.rides = 0.0
         nappe = construire_peau_unique(rv, construire_scrotum(p, rv.infos), q)
-        resimuler(nappe, rv, p, pas=None if k == nb - 1 else 1500)
+        resimuler(nappe, rv, p, pas=None if k == nb - 1 else 1500, chaud=poche)
+        poche = nappe
         contact = Contact(Distance(*surface_fermee(nappe)), Paroi(rv.infos))
         p_n, etat_n = appliquer_erection(p0, contact3d=contact, pesanteur=g,
                                          depart=getattr(etat, "increments", None))
@@ -180,18 +183,32 @@ def _coupler_coeur(p0, p, etat):
         passes.append(round(float(ecart), 4))
         etat.coeur = {"passes": passes}
         if ecart < ACCORD_COEUR:
+            etat._poche_coeur = poche
             return p, etat
         if k > 0:
-            # sous-relaxation : l'axe avance à mi-chemin (sinon tige et sac échangent leur place
-            # d'une passe à l'autre quand plusieurs positions d'appui sont possibles)
+            # sous-relaxation (sinon tige et sac échangent leur place d'une passe à l'autre quand
+            # plusieurs positions d'appui sont possibles), dynamique (Aitken, comme pour les
+            # couplages fluide-structure) : le pas grandit quand l'écart diminue d'une passe à
+            # l'autre, rapetisse quand il oscille
             sp, tp = etat_n.profil
-            t = 0.5 * (tp + np.interp(sp, *etat.profil))
-            p_n._tangage = etat_n.profil = (sp, t)
+            t0 = np.interp(sp, *etat.profil)
+            r = tp - t0
+            if residu is not None:                 # pas d'Aitken
+                rp = np.interp(sp, *residu)
+                dr = r - rp
+                n2 = float(dr @ dr)
+                if n2 > 1e-12:
+                    omega = float(np.clip(-omega * float(rp @ dr) / n2, RELAX_COEUR[0],
+                                          min(RELAX_COEUR[1], 1.5 * omega)))   # croissance bornée
+            residu = (sp, r)
+            p_n._tangage = etat_n.profil = (sp, t0 + omega * r)
             ln, lo = getattr(p_n, "_lacet", None), getattr(p, "_lacet", None)
             if ln is not None:
-                p_n._lacet = (ln[0], 0.5 * (ln[1] + (0.0 if lo is None else np.interp(ln[0], *lo))))
+                y0 = 0.0 if lo is None else np.interp(ln[0], *lo)
+                p_n._lacet = (ln[0], y0 + omega * (ln[1] - y0))
         p, etat = p_n, etat_n
     etat.coeur = {"passes": passes}
+    etat._poche_coeur = poche
     return p, etat
 
 
@@ -205,8 +222,9 @@ def _ecart_lacet(pa, pb):
     return float(np.max(np.abs(ya - yb)))
 
 
-PASSES_COEUR = (2, 6, 10)   # selon la qualité (brouillon, normal, fin)
-ACCORD_COEUR = 0.03    # rad (≈ 1,7°)
+PASSES_COEUR = (2, 8, 12)   # selon la qualité (brouillon, normal, fin)
+ACCORD_COEUR = 0.05    # rad (≈ 3°)
+RELAX_COEUR = (0.3, 0.8)   # bornes de la sous-relaxation dynamique (départ à 0,5)
 PASSES_COUPLAGE = 4
 PAS_CONJOINT = 3000                  # pas de la résolution conjointe sac + manchon (départ à chaud)
 ACCORD = 0.01          # rad : l'axe ne bouge plus d'une passe à l'autre

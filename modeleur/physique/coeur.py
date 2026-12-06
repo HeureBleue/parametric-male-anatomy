@@ -642,10 +642,11 @@ class Coeur:
         fait = 0
         maillage = self.obstacle[0] if self.obstacle else wp.uint64(0)
         portee = self.obstacle[1] if self.obstacle else 0.0
+        demarrage = DEMARRAGE if demarrage is None else demarrage
         for fait in range(1, pas + 1):
             # démarrage sans élan : les pénétrations de la forme de départ se résolvent sans
             # lancer la peau (sinon elle s'envole, retombe et les feuillets se croisent)
-            am = 0.0 if fait <= (DEMARRAGE if demarrage is None else demarrage) else amorti
+            am = 0.0 if fait <= demarrage else amorti
             wp.launch(_predire, self.n, [self.x, self.v, self.w, self.g_rel, self.g, am, dt,
                                          self.x_avant, self.delta], device=dev)
             if self.ressorts:
@@ -719,7 +720,8 @@ class Coeur:
                 if self.corps:
                     avant_c = self.corps["c"].numpy()
                 self.journal.append((fait, vmax, mouvement))
-                if vmax < seuil or (mouvement < forme and self._volume_juste()):
+                # pendant le démarrage, la peau n'a pas d'élan : sa vitesse ne dit rien de l'équilibre
+                if fait > demarrage and (vmax < seuil or (mouvement < forme and self._volume_juste())):
                     break
         X = self.x.numpy().astype(np.float64)
         if not np.isfinite(X).all():

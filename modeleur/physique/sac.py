@@ -138,11 +138,14 @@ def _appliquer(piece, X, C, resume, depart):
         piece.attributs["pli"] = pli
 
 
-def resimuler(piece, rv, p, suivi=None, pas=None):
-    """Remplace la poche de `piece` (en place) par son équilibre physique. Renvoie un résumé."""
+def resimuler(piece, rv, p, suivi=None, pas=None, chaud=None):
+    """Remplace la poche de `piece` (en place) par son équilibre physique. Renvoie un résumé.
+    `chaud` : une poche déjà résolue (même maillage, forme voisine, passe précédente du cœur) ;
+    la résolution part de son déplacement d'équilibre au lieu de la forme de départ."""
     sc = p.scrotum
     X0, G, i_pole, dist, K, N = _grille(piece)
     depart = {"X0": X0, "testicules": np.asarray(piece.infos["testicules"], dtype=float).copy()}
+    D = _deplacement(chaud, X0, N, K) if chaud is not None else None
 
     cle = hashlib.blake2b(digest_size=16)
     from dataclasses import astuple
@@ -150,15 +153,37 @@ def resimuler(piece, rv, p, suivi=None, pas=None):
     for a_ in (X0, rv.piece.points, np.asarray(piece.infos["testicules"]), g):
         cle.update(np.ascontiguousarray(a_).tobytes())
     cle.update(repr((astuple(sc), pas)).encode())
+    if D is not None:
+        for a_ in D:
+            cle.update(np.ascontiguousarray(a_).tobytes())
     cle = cle.digest()
     if cle in _CACHE:
         X, C, resume = _CACHE[cle]
     else:
         X, C, resume = _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi,
-                                 pas or PAS_QUALITE[int(np.clip(sc.qualite, 0, 2))])
+                                 pas or PAS_QUALITE[int(np.clip(sc.qualite, 0, 2))], D)
         _CACHE[cle] = (X, C, resume)
     _appliquer(piece, X, C, resume, depart)
     return resume
+
+
+def _deplacement(chaud, X0, N, K):
+    """Déplacement d'équilibre de la poche `chaud` (peau, testicules), reporté sur la nouvelle
+    poche (forme de départ `X0`) : le maillage change un peu d'une passe à l'autre, chaque point
+    prend la moyenne pondérée du déplacement de ses 4 voisins de départ les plus proches."""
+    dep = chaud.infos.get("coeur_depart")
+    pu = chaud.infos.get("peau_unique")
+    if dep is None or pu is None:
+        return None
+    base, n_q = pu["debut_poche"], (pu["anneaux"] - 1) * pu["boucle"] + 1
+    Y0 = dep["X0"][pu["boucle"]:pu["boucle"] + n_q]
+    D = chaud.points[base:base + n_q] - Y0
+    n_p = (K - 1) * N + 1
+    d, j = cKDTree(Y0).query(X0[N:N + n_p], k=4, workers=-1)
+    w = 1.0 / np.maximum(d, 1e-3)
+    w /= w.sum(axis=1, keepdims=True)
+    return (np.einsum("ik,ikc->ic", w, D[j]),
+            np.asarray(chaud.infos["testicules"], dtype=float) - dep["testicules"])
 
 
 def partie_conjointe(piece, rv, p):
@@ -187,9 +212,15 @@ def partie_conjointe(piece, rv, p):
     return partie, appliquer, (bord, 1.0 / MASSE_INERTE)
 
 
-def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000):
+def _resoudre(X0, G, i_pole, dist, K, N, sc, piece, rv, g, suivi, pas_max=6000, chaud=None):
     from .coeur import assembler
     partie, fin = _partie(X0, G, i_pole, dist, K, N, sc, piece, rv)
+    if chaud is not None:                  # départ à chaud (resimuler)
+        n_p = (K - 1) * N + 1
+        idx = N + np.nonzero(partie.w[N:N + n_p] > 0)[0]
+        partie.X = partie.X.copy()
+        partie.X[idx] += chaud[0][idx - N]
+        partie.corps = {**partie.corps, "centres": partie.corps["centres"] + chaud[1]}
     corps = rv.piece
     coeur, _ = assembler([partie], g, obstacle=(corps.points, corps.tous_triangles()))
     X, C, fait, vmax = coeur.resoudre(pas=pas_max, seuil=0.5, amorti=0.992, suivi=suivi)
