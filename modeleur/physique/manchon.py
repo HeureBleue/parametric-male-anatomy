@@ -137,8 +137,9 @@ def resoudre(X, inv_m, cible, k_colle, aretes, repos, raideur, typ, Q, h, axe, o
         X=P, w=w, g_rel=g_rel,
         # distances au repos dans l'espace matériel (peau dépliée) : voisines exclues du contact
         repos=np.concatenate([Q, Q[colle]]),
-        # courbe en J : souple de l0 à l0·(1 + ε_pied), raide au-delà
-        raides=(a[membrane], b[membrane], repos[membrane] * (1.0 + eps_pied), np.zeros(int(membrane.sum()))),
+        # courbe en J : souple de l0 à l0·(1 + ε_pied), raide au-delà (ε_pied : nombre ou par arête)
+        raides=(a[membrane], b[membrane], (repos * (1.0 + np.broadcast_to(eps_pied, repos.shape)))[membrane],
+                np.zeros(int(membrane.sum()))),
         ressorts=None,
         marge=np.concatenate([np.where(libre, marge, 0.0), np.zeros(len(colle))]), frottement=frottement,
         rayon_soi=np.concatenate([np.full(n, rayon), np.zeros(len(colle))]),

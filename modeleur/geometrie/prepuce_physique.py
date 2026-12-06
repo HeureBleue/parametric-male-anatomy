@@ -392,7 +392,8 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     Zmat = np.vstack([np.zeros((1, nphi)),
                       np.cumsum(np.diff(Smat, axis=0) / (1.0 + 0.5 * (pre[1:] + pre[:-1])), axis=0)])
     dz = np.gradient(Zmat, axis=0)                                  # pas de repos de chaque rangée
-    R0 = (R_ref / (1.0 + pre)) * (1.0 - serre) + (pr.ouverture + 0.5 * h) * serre
+    R_libre = R_ref / (1.0 + pre)                                   # rayon de repos sans serrage
+    R0 = R_libre * (1.0 - serre) + (pr.ouverture + 0.5 * h) * serre
     R0 = np.maximum(R0, 0.05)
     ds = total / (nt - 1) / (1.0 + PRETENSION)
     muq = F.transition(np.clip((Smat - P[None, :] + 0.25) / 0.5, 0.0, 1.0)).mean(axis=1)
@@ -469,6 +470,11 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
     long_ = dz.ravel()[aretes[:, 0]]
     lg = np.where(typ == 0, long_ / repos, np.where(typ == 1, larg / repos, 1.0))
     raideur = MODULE_PIED * h * np.clip(lg, 0.1, 10.0)
+    # bord de l'orifice (bande très élastique) : autour, il s'ouvre en souplesse jusqu'au rayon de
+    # la peau non serrée ; sinon, retroussé derrière la couronne, il étrangle la peau (anneaux)
+    ouvre = (R_libre / np.maximum(R0, 1e-6)).ravel()
+    ouvre = 0.5 * (ouvre[aretes[:, 0]] + ouvre[aretes[:, 1]])
+    eps_pied = np.where(typ == 0, np.maximum(EPS_PIED, (1.0 + EPS_PIED) * ouvre - 1.0), EPS_PIED)
 
     X = None
     if obstacle is not None:
@@ -479,7 +485,7 @@ def simuler(pr, rv, rv_ref, axe, obstacle=None, pesanteur=None, conjoint=None):
         if manchon is not None:
             g = np.array([0.0, -PESANTEUR, 0.0]) if pesanteur is None else np.asarray(pesanteur, float)
             X, _ = manchon.resoudre(X0, inv_m, cible, k_colle, aretes, repos, raideur, typ,
-                                    Q, h, axe, obstacle, g, 0.5 * h + MARGE, EPS_PIED,
+                                    Q, h, axe, obstacle, g, 0.5 * h + MARGE, eps_pied,
                                     MOU_COMPRESSION, FLEXION, CISAILLEMENT, FROTTEMENT,
                                     grille=(nt, nphi), conjoint=conjoint)
     if X is None:
