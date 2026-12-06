@@ -54,14 +54,11 @@ ONGLETS = [
         ("Ancien mode « peau continue »", False, [
             ("prepuce", "peau_continue"), ("prepuce", "longueur_peau")]),
     ]),
-    ("Physique", "Cœur physique, posture du corps, érection et tissus du sac", [
+    ("Physique", "Cœur physique, posture du corps et tissus du sac", [
         ("Cœur physique", True, [
             ("scrotum", "coeur"), ("scrotum", "qualite")]),
         ("Posture du corps", True, [
             ("posture", "gravite_inclinaison"), ("posture", "gravite_roulis")]),
-        ("Érection (physique)", True, [
-            ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
-            ("erection", "rapport_gland"), ("erection", "tonus")]),
         ("Tissus du sac", True, [
             ("scrotum", "contraction"), ("scrotum", "plenitude"), ("scrotum", "sillon"),
             ("scrotum", "epaisseur_tissu"), ("scrotum", "relachement"), ("scrotum", "attache_verge")]),
@@ -69,7 +66,10 @@ ONGLETS = [
             ("scrotum", "physique"), ("scrotum", "peau_unique"), ("erection", "couplage"),
             ("prepuce", "physique"), ("erection", "souplesse_peau"), ("erection", "plis_peau")]),
     ]),
-    ("Posture", "Élévation, courbures et torsion (planche G)", [
+    ("Posture", "Érection, élévation, courbures et torsion (planche G)", [
+        ("Érection", True, [
+            ("erection", "taux"), ("erection", "rapport_longueur"), ("erection", "rapport_circonference"),
+            ("erection", "rapport_gland"), ("erection", "tonus")]),
         ("Orientation", True, [
             ("posture", "elevation"), ("posture", "raccord_elevation"), ("posture", "azimut")]),
         ("Courbure latérale et torsion", True, [

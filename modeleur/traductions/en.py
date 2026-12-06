@@ -182,7 +182,7 @@ TEXTES = {
     "Cœur physique indisponible, ancien scrotum affiché. {erreur}":
         "Physics core unavailable, former scrotum shown. {erreur}",
     "Physique": "Physics",
-    "Cœur physique, posture du corps, érection et tissus du sac": "Physics core, body posture, erection and sac tissues",
+    "Cœur physique, posture du corps et tissus du sac": "Physics core, body posture and sac tissues",
     "Cœur physique": "Physics core",
     "Posture du corps": "Body posture",
     "Tissus du sac": "Sac tissues",
@@ -256,6 +256,7 @@ TEXTES = {
     "Ancien mode « peau continue »": "Legacy “continuous skin” mode",
     "Posture": "Posture",
     "Érection, élévation, courbures et torsion (planche G)": "Erection, elevation, curvatures and torsion (plate G)",
+    "Érection": "Erection",
     "Érection (physique)": "Erection (physics)",
     "Orientation": "Orientation",
     "Courbure latérale et torsion": "Lateral curvature and torsion",
