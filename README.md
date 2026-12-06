@@ -65,6 +65,9 @@ no telemetry: everything runs and stays on your computer.
 **Rendering and export**
 - Realistic skin shading (subsurface scattering approximation, Fresnel specular, wet mucosa,
   procedural pores and fine lines), skin presets, several lightings, ambient occlusion, PBR.
+- Skin textures (colour, roughness, relief) on the shaft, inner foreskin, scrotum and glans,
+  attached to the skin: they follow the foreskin as it slides. 48 skin tones, from ivory to deep
+  ebony, in four undertones.
 - Exports: OBJ (UVs, normals) and binary STL, in cm or mm for 3D printing; PNG renders plus depth
   (8 and 16 bits), normals and silhouette masks, pixel-aligned.
 
@@ -164,7 +167,7 @@ reporting a problem) and `favoris/` (your favorites). None of them is shared or 
 | Diagrams tab | Next to Rendering and Measurements. Ten dimensioned plates, drawn with the current values: A side view, B top view, C cross-section, D glans in profile, E underside of the glans and meatus, F foreskin, G posture, H scrotum, I pubic base, J internal anatomy. When hovering a setting in the left panel, the matching plate is shown and the dimension turns orange. Clicking a dimension or a legend line goes to the slider. |
 | Views toolbar | View: Front, 3/4, Side, Top, Bottom, and “More ▾”: left three-quarter, left profile, low angle, high angle, rear three-quarter, close-ups of the glans, the underside of the glans (frenulum, V), the meatus and the scrotum. Scrotum button (show / hide, undoable). Ruler button (measuring ruler laid along the top). Anatomy button (internal organs) and Section button (sagittal section). |
 | Central view | Rotate: left click. Pan: Shift + left click, or middle click. Zoom: wheel or right click. The **Rotation X Y Z ⟲** panel in the top-left corner locks rotation axes (world axes): X and Y free (default) = turntable, the horizon stays level and the model never turns upside down; X, Y and Z = free rotation; a single axis = rotation in the perpendicular plane (Z only: the Oxy plane). ⟲ levels the view. The choice is remembered. While rotating, the image rate is capped at 60 per second and ambient occlusion is paused, to spare the graphics card. |
-| Rendering panel | Display (surface, wireframe, edges, colours by region / curvature / normals, section and meridian lines, silhouette, longitudinal axis, reference planes and diagram constructions, grid, 10 cm ruler, dorsal measuring ruler, sagittal section), Material (skin presets, colours, pigmentation variation, vein tint, skin lighting: scattering, velvet sheen, pores and fine lines; Phong or PBR), Lighting (Studio, Front, Grazing, Backlight, VTK kit, ambient occlusion), Reference (image as a 3D plane or as background), Camera (parallel / perspective, field of view), Compare (see below). |
+| Rendering panel | Display (surface, wireframe, edges, colours by region / curvature / normals, section and meridian lines, silhouette, longitudinal axis, reference planes and diagram constructions, grid, 10 cm ruler, dorsal measuring ruler, sagittal section), Material (skin presets, skin tone, colours, skin textures: colour grain, roughness, relief, grain size; pigmentation variation, vein tint, skin lighting: scattering, velvet sheen, pores and fine lines; Phong or PBR), Lighting (Studio, Front, Grazing, Backlight, VTK kit, ambient occlusion), Reference (image as a 3D plane or as background), Camera (parallel / perspective, field of view), Compare (see below). |
 | Colours tab | Rendering › Colours. The skin is split into zones independent of the model parts (`donnees/zones_couleur.json`): pubis and base, shaft, band below the corona (circumcision scar, remaining mucosa), glans, corona, frenulum, meatus, scrotum, hollows of the scrotal folds, raphe. Zones are painted bottom to top, each over the previous ones. **Colour slots** “Skin colour no. 1…”: 1 to 3 are the Skin, Glans and Scrotum colours of the material; no. 4 (scrotal folds) follows the scrotum colour until one is chosen (↺ returns to it); “Add a slot” creates more. Each zone takes a slot, or “Colour underneath” (it then changes nothing), and has a **sharpness** slider for its junction with what it covers: 0 % long gradient, 100 % hard cut. Hovering a zone highlights it in 3D; “Show the zones” paints each one in a marker colour. Saved with the material (files, favorites). |
 | Size comparison | Rendering › Compare tab, or the **Object ▾** menu of the views toolbar. Places a familiar object next to the model, lying along the penis or standing on the ground: 33 cl soda can, 50 cl water bottle (translucent), A4 sheet graduated every centimetre, bank card, smartphone, ballpoint pen, banana, tennis ball, hen's egg, 1 € coin. The tab lists the model's ratios to everyday references, closest first, for ruler length (adult hand, forearm, hand span, foot, middle finger, thumb, A4 sheet…), girth (wrist, can, tennis ball, thumb), width (palm, can, thumb) and volume (can, bottle, tennis ball, egg): e.g. 0.73 × an adult hand. With an object selected, the ratios to that object come first. Values are rounded adult averages and standard formats: an order of magnitude, not a precise measurement. The object is saved with the scene state. |
 | Measurements panel | First, the ruler length and the bone-pressed length. Then the diagram dimensions measured on the model (h_d, h_v and w in each plane, angles between planes), girths, lengths, volume, areas, recomputed on every change; button to analyse the mesh quality. |
@@ -382,7 +385,7 @@ modeleur/
     modele.py            assembly: construire_modele(Parametres) → Modele
   rendu/scene.py         PyVista render engine: actors updated in place, materials,
                          lighting, extras (isolines, silhouette, rulers…), reference image
-  rendu/peau.py          procedural skin colours and skin lighting (injected GLSL)
+  rendu/peau.py          procedural skin colours, skin lighting and textures (injected GLSL)
   rendu/zones.py         skin colour zones: masks, gradients, slots
   rendu/objets.py        meshes and placement of the comparison objects
   donnees.py             access to the data files of donnees/
@@ -395,10 +398,12 @@ modeleur/
                          size (apparence.py), dialogs, undo
 tests/                   geometric, performance and interface tests (pytest)
 prereglages/             JSON setting presets
+textures/etude_peau_02/  skin textures: relief and roughness per zone, colour per skin tone
 donnees/                 editable data, kept out of the code:
   prenoms.txt            random first names (one per line)
   materiaux.json         material presets (skin colours, clay, plaster…)
   zones_couleur.json     skin colour zones and slots (Colours tab)
+  textures_peau.json     skin texture library, grain scale and relief strength
   comparaison.json       comparison objects and size references
 ```
 

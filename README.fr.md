@@ -70,6 +70,9 @@ aucune télémétrie : tout s'exécute et reste sur votre ordinateur.
 - Rendu de peau réaliste (diffusion sous la surface approchée, reflets de Fresnel, muqueuse
   humide, pores et ridules procéduraux), préréglages de peau, plusieurs éclairages, occlusion
   ambiante, PBR.
+- Textures de peau (couleur, rugosité, relief) sur la verge, le feuillet interne, le sac et le
+  gland, collées à la peau : elles suivent le prépuce quand il glisse. 48 carnations, de l'ivoire
+  à l'ébène profond, en quatre sous-tons.
 - Exports : OBJ (UV, normales) et STL binaire, en cm ou en mm pour l'impression 3D ; rendus PNG
   plus profondeur (8 et 16 bits), normales et masques de silhouette, alignés au pixel.
 
@@ -173,7 +176,7 @@ envoyé nulle part.
 | Onglet Schémas | À côté du Rendu et des Mesures. Dix planches cotées, dessinées avec les valeurs actuelles : A vue latérale, B vue du dessus, C coupe transversale, D gland de profil, E dessous du gland et méat, F prépuce, G posture, H scrotum, I socle pubien, J anatomie interne. Au survol d'un réglage dans le panneau gauche, la planche correspondante s'affiche et la cote passe en orange. Un clic sur une cote ou une ligne de la légende va au curseur. |
 | Barre des vues | Vue : Face, 3/4, Côté, Dessus, Dessous, et « Plus ▾ » : trois-quarts gauche, profil gauche, contre-plongée, plongée, trois-quarts arrière, gros plans du gland, du dessous du gland (frein, V), du méat et du scrotum. Bouton Scrotum (afficher / masquer, annulable). Bouton Règle (règle de mesure posée sur le dos). Bouton Anatomie (organes internes) et bouton Coupe (coupe sagittale). |
 | Vue centrale | Rotation : clic gauche. Déplacement : Maj + clic gauche, ou clic milieu. Zoom : molette ou clic droit. Le panneau **Rotation X Y Z ⟲** du coin supérieur gauche bloque des axes de rotation (axes du monde) : X et Y libres (défaut) = platine, l'horizon reste droit et le modèle ne passe jamais à l'envers ; X, Y et Z = rotation libre ; un seul axe = rotation dans le plan perpendiculaire (Z seul : plan Oxy). ⟲ redresse la vue. Le choix est mémorisé. Pendant la rotation, le nombre d'images est limité à 60 par seconde et l'occlusion ambiante suspendue, pour ménager la carte graphique. |
-| Panneau Rendu | Affichage (surface, filaire, arêtes, couleurs par région / courbure / normales, lignes de sections et méridiens, silhouette, axe longitudinal, plans de référence et constructions du schéma, grille, règle de 10 cm, règle de mesure dorsale, coupe sagittale), Matériau (préréglages de peau, couleurs, variations de pigmentation, teinte des veines, éclairage de peau : diffusion, velouté, pores et ridules ; Phong ou PBR), Éclairage (Studio, Face, Rasante, Contre-jour, Kit VTK, occlusion ambiante), Référence (image en plan 3D ou en arrière-plan), Caméra (parallèle / perspective, angle de vue), Comparer (voir ci-dessous). |
+| Panneau Rendu | Affichage (surface, filaire, arêtes, couleurs par région / courbure / normales, lignes de sections et méridiens, silhouette, axe longitudinal, plans de référence et constructions du schéma, grille, règle de 10 cm, règle de mesure dorsale, coupe sagittale), Matériau (préréglages de peau, carnation, couleurs, textures de peau : grain de couleur, rugosité, relief, taille du grain ; variations de pigmentation, teinte des veines, éclairage de peau : diffusion, velouté, pores et ridules ; Phong ou PBR), Éclairage (Studio, Face, Rasante, Contre-jour, Kit VTK, occlusion ambiante), Référence (image en plan 3D ou en arrière-plan), Caméra (parallèle / perspective, angle de vue), Comparer (voir ci-dessous). |
 | Onglet Couleurs | Rendu › Couleurs. La peau est partagée en zones indépendantes des parties du modèle (`donnees/zones_couleur.json`) : pubis et socle, tige, bande sous la couronne (cicatrice de circoncision, reste de muqueuse), gland, couronne, frein, méat, scrotum, creux des plis du scrotum, raphé. Les zones sont peintes de bas en haut, chacune par-dessus les précédentes. **Emplacements de couleur** « Couleur de peau n°1… » : 1 à 3 sont les couleurs Peau, Gland et Scrotum du matériau ; le n°4 (plis du scrotum) suit la couleur du scrotum tant qu'on n'en a pas choisi (↺ l'y ramène) ; « Ajouter un emplacement » en crée d'autres. Chaque zone prend un emplacement, ou « Couleur du dessous » (elle ne change alors rien), et a un curseur de **netteté** pour sa jonction avec ce qu'elle recouvre : 0 % long dégradé, 100 % coupure franche. Survoler une zone la surligne en 3D ; « Afficher les zones » peint chacune d'une couleur repère. Enregistré avec le matériau (fichiers, favoris). |
 | Comparaison de taille | Onglet Rendu › Comparer, ou menu **Objet ▾** de la barre des vues. Pose un objet familier à côté du modèle, couché le long de la verge ou debout sur le sol : canette de soda 33 cl, bouteille d'eau 50 cl (translucide), feuille A4 graduée au centimètre, carte bancaire, smartphone, stylo à bille, banane, balle de tennis, œuf de poule, pièce de 1 €. L'onglet liste les rapports du modèle à des repères courants, du plus proche au plus éloigné, pour la longueur à la règle (main adulte, avant-bras, empan, pied, majeur, pouce, feuille A4…), la circonférence (poignet, canette, balle de tennis, pouce), la largeur (paume, canette, pouce) et le volume (canette, bouteille, balle de tennis, œuf) : par exemple 0,73 × une main adulte. Quand un objet est choisi, les rapports avec cet objet viennent en tête. Les valeurs sont des moyennes d'adultes arrondies et des formats normalisés : un ordre de grandeur, pas une mesure précise. L'objet est enregistré avec l'état de la scène. |
 | Panneau Mesures | En tête, la longueur mesurée à la règle et la longueur os pressé. Puis les cotes du schéma mesurées sur le modèle (h_d, h_v et w dans chaque plan, angles entre plans), circonférences, longueurs, volume, aires, recalculés à chaque changement ; bouton d'analyse de la qualité du maillage. |
@@ -395,7 +398,7 @@ modeleur/
     modele.py            assemblage : construire_modele(Parametres) → Modele
   rendu/scene.py         moteur de rendu PyVista : acteurs mis à jour en place, matériaux,
                          éclairage, extras (isolignes, silhouette, règles…), image de référence
-  rendu/peau.py          couleurs de peau procédurales et éclairage de peau (GLSL injecté)
+  rendu/peau.py          couleurs de peau procédurales, éclairage et textures de peau (GLSL injecté)
   rendu/zones.py         zones de couleur de la peau : masques, dégradés, emplacements
   rendu/objets.py        maillages et placement des objets de comparaison
   donnees.py             accès aux fichiers de données de donnees/
@@ -408,10 +411,12 @@ modeleur/
                          texte (apparence.py), dialogues, annulation
 tests/                   tests géométriques, de performance et d'interface (pytest)
 prereglages/             jeux de paramètres JSON
+textures/etude_peau_02/  textures de peau : relief et rugosité par zone, couleur par carnation
 donnees/                 données modifiables, hors du code :
   prenoms.txt            prénoms tirés au hasard (un par ligne)
   materiaux.json         préréglages de matériau (couleurs de peau, argile, plâtre…)
   zones_couleur.json     zones de couleur de la peau et emplacements (onglet Couleurs)
+  textures_peau.json     bibliothèque de textures de peau, échelle et intensité du relief
   comparaison.json       objets de comparaison et repères de taille
 ```
 
